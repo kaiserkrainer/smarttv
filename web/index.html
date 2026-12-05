@@ -136,6 +136,12 @@
   .pchip button { width: 20px; height: 20px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, .12); color: #fff; cursor: pointer; font-size: 12px; line-height: 1; }
   .pchip button:active { background: rgba(255, 59, 92, .6); }
   .pempty { color: var(--muted); font-size: 12px; }
+  .learned { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .learned .pl { font: 800 10.5px/1 "Segoe UI", Roboto; letter-spacing: 1.6px; text-transform: uppercase; color: var(--cyan); margin-bottom: 8px; }
+  .lrow { display: grid; grid-template-columns: 128px 1fr; gap: 8px; align-items: start; margin-bottom: 7px; }
+  .lrow .lw { color: var(--muted); font-size: 12px; padding-top: 3px; }
+  .lrow .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip.down { border-color: rgba(255, 110, 140, .4); color: #ffc9d6; background: rgba(255, 80, 120, .07); }
   .padd { display: flex; gap: 6px; }
   .padd input { flex: 1; min-width: 0; background: rgba(0, 0, 0, .35); border: 1px solid rgba(255, 255, 255, .16); color: var(--text);
     border-radius: 9px; padding: 8px 10px; font: 14px "Segoe UI", Roboto; outline: none; }
@@ -492,9 +498,23 @@ const PREF_FIELDS = [
   ["dislike_words", "Avoid", "e.g. shopping, horoscope"],
   ["kids_titles", "Kids' shows", "e.g. Bluey"],
 ];
-let prefs = null;
+let prefs = null, learned = null;
 async function loadPrefs() {
-  try { prefs = await (await fetch("/api/profile", { cache: "no-store" })).json(); renderPrefs(); } catch (e) {}
+  try {
+    const [p, l] = await Promise.all([fetch("/api/profile", { cache: "no-store" }).then(r => r.json()),
+                                      fetch("/api/learned", { cache: "no-store" }).then(r => r.json()).catch(() => null)]);
+    prefs = p; learned = l; renderPrefs();
+  } catch (e) {}
+}
+// what the box has worked out from watching (read-only)
+function learnedHtml() {
+  if (!learned) return "";
+  const rows = (learned.slots || []).map(s => `
+    <div class="lrow"><div class="lw">${esc(s.when)}</div><div class="chips">${
+      s.likes.map(x => `<span class="chip">▲ ${esc(x)}</span>`).join("")}${
+      s.skips.map(x => `<span class="chip down">▼ ${esc(x)}</span>`).join("")}</div></div>`).join("");
+  return `<div class="learned"><div class="pl">Learned from watching</div>${rows ||
+    `<div class="pempty">Still learning: it needs a few more evenings of watching (${learned.votes || 0} plays so far).</div>`}</div>`;
 }
 function renderPrefs() {
   if (!prefs) return;
@@ -503,7 +523,7 @@ function renderPrefs() {
       <div class="pl">${esc(label)}</div>
       <div class="pchips">${(prefs[f] || []).length ? prefs[f].map(v => `<span class="pchip">${esc(v)}<button data-del="${esc(v)}" aria-label="Remove ${esc(v)}">✕</button></span>`).join("") : '<span class="pempty">none yet</span>'}</div>
       <div class="padd"><input placeholder="${esc(ph)}" maxlength="60" enterkeyhint="done"><button>Add</button></div>
-    </div>`).join("");
+    </div>`).join("") + learnedHtml();
   document.querySelectorAll(".prefs").forEach(box => {
     box.innerHTML = html;
     box.querySelectorAll(".pref").forEach(row => {

@@ -25,6 +25,14 @@ priority titles, this week's AI-found highlights, favourites, likes, liked genre
 well-regarded films, region weights, "just starting" and "new episode" bonuses; minus points for skips, kids' shows outside
 kids' hours, and so on. Skipping within 15 minutes counts as a skip; watching longer counts as watched.
 
+**Learning from watching:** every play is also a vote about the kind of show it was (genres, film or series, sport,
+Christmas) at that time of the week (weekday or weekend; morning, afternoon, evening, late evening, night). Watching a
+while, choosing something by hand or liking it counts for; skipping or "never" counts against (a skip within 10 seconds
+counts less). Votes fade over about three weeks. Each kind of show is compared with how often anything is kept at that
+time, with thin evidence held back, and the result moves a pick by at most ±3 points: it sorts the ordinary picks but
+never outweighs your own rules. A pick it boosts says why ("you often watch comedy on weekend late evenings"), and the
+app's **Learned from watching** list shows what it has picked up so far.
+
 **Your preferences** can be edited from the app: the "Your preferences" panel on a tablet, or the top of **Settings** on a
 phone. Add or remove top-priority shows, sports you follow (a sport or a team: "snooker", "darts", "Arsenal"), favourite shows, things you like or don't, and kids'
 shows. Changes are saved on the box and the picks update within a second or two.

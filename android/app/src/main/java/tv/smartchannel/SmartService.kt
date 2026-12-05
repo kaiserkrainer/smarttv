@@ -114,6 +114,7 @@ class SmartService : Service() {
                 method == "GET" && path == "/api/state" -> json(out, Engine.state())
                 method == "GET" && path == "/api/settings" -> json(out, Settings.status())
                 method == "GET" && path == "/api/profile" -> json(out, Prefs.view())
+                method == "GET" && path == "/api/learned" -> json(out, Learner.summary(Engine.db))
                 method == "GET" && path == "/api/log" -> send(out, 200, "text/plain; charset=utf-8",
                     synchronized(Engine.log) { Engine.log.joinToString("\n") }.toByteArray())
                 method == "POST" && path.startsWith("/api/") -> {

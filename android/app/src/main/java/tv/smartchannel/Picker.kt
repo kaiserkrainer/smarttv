@@ -106,6 +106,7 @@ object Picker {
 
         val r = db.readableDatabase
         val bans = db.keys("SELECT title_key FROM bans")
+        val learned = Learner.model(db)                   // habits learned from watching (by kind of show and time of week)
         // channels the player has heard carrying an English soundtrack (foreign sports feeds often have one)
         val englishAudio = HashSet<Long>()
         r.rawQuery("SELECT stream_id FROM channel_audio WHERE ',' || langs || ',' LIKE '%,en,%' OR ',' || langs || ',' LIKE '%,eng,%'", null).use {
@@ -192,6 +193,9 @@ object Picker {
                 if (minsIn in -5.0..10.0) { score += 2; why += "just starting" }
                 else if (isMovie && frac > 0.2) score -= 5
                 else if (frac > 0.5 && team.isEmpty()) score -= 2
+            }
+            Learner.score(learned, tk, name, now).let { v ->
+                if (v.points != 0.0) { score += v.points; v.why?.let { why += it } }
             }
             if (source.isNotEmpty() && source != "provider") why += "guide from $source"
             score += rng.nextDouble(-0.75, 0.75)
