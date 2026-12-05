@@ -248,6 +248,8 @@ object Engine {
 
     @Synchronized fun skip(): JSONObject {
         val t0 = android.os.SystemClock.elapsedRealtime()
+        // nothing else worth switching to: stay on this one (closing it would leave the screen and the record out of step)
+        if (current() != null && picks(1).isEmpty()) return msg(false, "Nothing else worth switching to right now.")
         close("next"); val r = start()
         note("next picked in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
         return r
@@ -259,6 +261,7 @@ object Engine {
             put("title_key", cur.titleKey); put("title", cur.title); put("created", T.now()) }, SQLiteDatabase.CONFLICT_REPLACE)
         close("never")
         val r = start()
+        if (!r.optBoolean("ok")) ui?.stopPlayback()     // banned, and nothing else on: don't leave it playing
         if (cur != null) r.put("message", "Won't show ${cur.title} again. " + r.optString("message"))
         return r
     }
@@ -335,6 +338,7 @@ object Engine {
     fun state(): JSONObject {
         val out = JSONObject().put("now", T.now()).put("refreshed", db.meta("refreshed") ?: JSONObject.NULL)
             .put("theme", Settings.theme())      // so every open app follows a change of look straight away
+            .put("setup", Setup.status())         // the product edition: whether it still needs setting up, and loading progress
         val cur = current()
         if (cur != null) {
             val st = db.meta("current_start")?.toLongOrNull(); val sp = db.meta("current_stop")?.toLongOrNull()

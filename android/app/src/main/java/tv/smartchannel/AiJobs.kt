@@ -86,14 +86,26 @@ object AiJobs {
         val prof = Files.profile()
         val teams = prof.optJSONObject("sports_teams")?.keys()?.asSequence()?.toList() ?: emptyList()
         val today = LocalDate.now(T.LT); val end = today.plusDays(7)
-        val prompt = "You help a household in Lithuania decide what to watch. They watch British, Irish, American, Canadian, " +
+        val sportsLine = "for these sports and teams: ${teams.joinToString(", ").ifEmpty { "none" }}"
+        val prompt = if (BuildConfig.PRODUCT) {
+            // the product edition: whichever countries the household chose in setup
+            val countries = prof.strList("countries").map { java.util.Locale("", it).displayCountry.ifBlank { it } }.ifEmpty { listOf("their country") }
+            "You help a household decide what to watch. They watch TV from: ${countries.joinToString(", ")}. Their time zone is ${T.LT.id}.\n" +
+            "Look through TV magazines and listings for $today to $end and find:\n" +
+            "1. Premieres and first-run episodes worth knowing about: new series, returning series, finales, big one-off dramas or documentaries. Not repeats.\n" +
+            "2. National favourites airing this week: the shows a lot of people in those countries will be talking about.\n" +
+            "3. Every live match, event and highlights programme this week $sportsLine. Give the broadcaster and the start time.\n" +
+            "Good sources include each country's main TV listings magazines and websites, broadcasters' schedules, and the clubs', " +
+            "leagues' and sports' fixture pages. Search the web to find the current pages.\n"
+        } else "You help a household in Lithuania decide what to watch. They watch British, Irish, American, Canadian, " +
             "Australian/New Zealand and Lithuanian TV.\nLook through TV magazines and listings for $today to $end and find:\n" +
             "1. Premieres and first-run episodes worth knowing about: new series, returning series, finales, big one-off dramas or documentaries. Not repeats.\n" +
             "2. National favourites airing this week: the shows a lot of the UK or Lithuania will be talking about (for example I'm a Celebrity, " +
             "Strictly Come Dancing, The Great British Bake Off, Gogglebox, The Block, big Lithuanian entertainment shows).\n" +
-            "3. Every live match, event and highlights programme this week for these sports and teams: ${teams.joinToString(", ").ifEmpty { "none" }}. Give the UK broadcaster and the start time.\n" +
+            "3. Every live match, event and highlights programme this week $sportsLine. Give the UK broadcaster and the start time.\n" +
             "Good sources include Radio Times, TV Times / What's on TV, The Guardian's TV guide, Digital Spy, the clubs', leagues' and sports' fixture pages, " +
-            "tv3.lt and lrt.lt. Search the web to find the current pages.\n" +
+            "tv3.lt and lrt.lt. Search the web to find the current pages.\n"
+        val promptEnd =
             "The household's favourites, for context: ${prof.strList("favourite_titles").joinToString(", ")}; " +
             "top priority: ${prof.optJSONObject("priority_titles")?.keys()?.asSequence()?.joinToString(", ") ?: ""}.\n" +
             "Only include items you found on a page; never guess. Use the title as it appears in TV listings. Keep the list to the 40 most useful items. " +
@@ -103,18 +115,18 @@ object AiJobs {
             "properties" to obj("title" to str("Programme title as it appears in TV listings"),
                 "kind" to enumOf("premiere", "first_run", "national_favourite", "sport"), "channel" to str("Broadcaster/channel"),
                 "country" to enumOf("UK", "IE", "US", "CA", "AU", "NZ", "LT", "other"), "date" to str("YYYY-MM-DD, or empty"),
-                "time" to str("HH:MM 24h start time, or empty"), "tz" to enumOf("UK", "LT", "UTC", "unknown"),
+                "time" to str("HH:MM 24h start time, or empty"), "tz" to enumOf("UK", "LT", "local", "UTC", "unknown"),
                 "why" to str("Short reason, e.g. 'series final', 'Arsenal v Chelsea, live'")))
         val schema = obj("type" to "object", "required" to JSONArray(listOf("items", "note")),
             "properties" to obj("items" to obj("type" to "array", "items" to item), "note" to str()))
         Engine.note("AI: reading this week's TV magazines")
-        val res = Ai.research(prompt, "submit_highlights", "Submit this week's highlights. Call exactly once, at the end.", schema,
+        val res = Ai.research(prompt + promptEnd, "submit_highlights", "Submit this week's highlights. Call exactly once, at the end.", schema,
             searches = 10, fetches = 8) ?: return
         val weekOf = T.now(); val w = Engine.db.writableDatabase
         val items = res.optJSONArray("items") ?: JSONArray()
         for (i in 0 until items.length()) {
             val o = items.getJSONObject(i); val tk = Names.titleKey(o.optString("title")); if (tk.isEmpty()) continue
-            val zone = when (o.optString("tz")) { "UK" -> ZoneId.of("Europe/London"); "LT" -> T.LT; "UTC" -> ZoneId.of("UTC"); else -> null }
+            val zone = when (o.optString("tz")) { "UK" -> ZoneId.of("Europe/London"); "LT" -> ZoneId.of("Europe/Vilnius"); "local" -> T.LT; "UTC" -> ZoneId.of("UTC"); else -> null }
             val start = runCatching { LocalDateTime.parse("${o.getString("date")}T${o.getString("time")}").atZone(zone!!).toEpochSecond() }.getOrDefault(0L)
             w.insertWithOnConflict("priorities", null, ContentValues().apply {
                 put("title_key", tk); put("title", o.optString("title")); put("kind", o.optString("kind")); put("channel", o.optString("channel"))

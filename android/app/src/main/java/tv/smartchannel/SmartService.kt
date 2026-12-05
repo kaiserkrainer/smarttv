@@ -23,7 +23,6 @@ class SmartService : Service() {
     private val pool = Executors.newFixedThreadPool(4)
     private val timers = Executors.newScheduledThreadPool(2)
     private var server: ServerSocket? = null
-    @Volatile private var refreshing = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,7 +46,7 @@ class SmartService : Service() {
     override fun onDestroy() { server?.close(); pool.shutdownNow(); timers.shutdownNow(); super.onDestroy() }
 
     private fun refreshIfDue(force: Boolean = false) {
-        if (refreshing) return
+        if (refreshing || !Files.configured()) return            // the product edition waits for setup
         val last = Engine.db.meta("refreshed")?.toLongOrNull() ?: 0
         if (!force && T.now() - last < 6 * 3600) return
         refreshing = true
@@ -67,8 +66,11 @@ class SmartService : Service() {
 
     private fun serve() {
         try {
-            val s = ServerSocket(PORT); server = s
-            Engine.note("tablet app at http://<box>:$PORT/")
+            // 8765 normally; the next free one if another app already has it
+            val s = (PORT..PORT + 5).firstNotNullOfOrNull { p -> runCatching { ServerSocket(p) }.getOrNull()?.also { port = p } }
+                ?: throw java.io.IOException("ports $PORT-${PORT + 5} are all in use")
+            server = s
+            Engine.note("tablet app at http://<box>:$port/")
             while (!s.isClosed) { val c = s.accept(); pool.execute { handle(c) } }
         } catch (e: Exception) { Engine.note("web server stopped: ${e.message}") }
     }
@@ -115,6 +117,7 @@ class SmartService : Service() {
                 method == "GET" && path == "/api/settings" -> json(out, Settings.status())
                 method == "GET" && path == "/api/profile" -> json(out, Prefs.view())
                 method == "GET" && path == "/api/learned" -> json(out, Learner.summary(Engine.db))
+                method == "GET" && path == "/api/setup" -> json(out, Setup.status())
                 method == "GET" && path == "/api/log" -> send(out, 200, "text/plain; charset=utf-8",
                     synchronized(Engine.log) { Engine.log.joinToString("\n") }.toByteArray())
                 method == "POST" && path.startsWith("/api/") -> {
@@ -142,6 +145,9 @@ class SmartService : Service() {
             "like" -> Engine.like()
             "wrong" -> Engine.wrongGuide()
             "prefs" -> Prefs.change(p)
+            // setup (the product edition): try the TV service, then save it and load the channels
+            "setup_check" -> Setup.check(p)
+            "setup" -> Setup.apply(p).also { r -> if (r.optBoolean("ok")) thread(name = "setup") { refreshIfDue(force = true); Engine.requestRank() } }
             "subtitles" -> {
                 val u = Engine.ui ?: return JSONObject().put("ok", false).put("message", "Nothing is playing.")
                 val on = u.toggleSubtitles()
@@ -178,11 +184,11 @@ class SmartService : Service() {
             }
             else -> JSONObject().put("ok", false).put("message", "Unknown action $name")
         }
-        r.optString("message").takeIf { it.isNotEmpty() && name != "key" && name != "volume" }?.let { Engine.say(it) }
+        r.optString("message").takeIf { it.isNotEmpty() && name !in setOf("key", "volume", "setup_check") }?.let { Engine.say(it) }
         return r
     }
 
-    private fun json(out: OutputStream, o: JSONObject, code: Int = 200) = send(out, code, "application/json", o.toString().toByteArray())
+    private fun json(out: OutputStream, o: JSONObject, code: Int = 200) = send(out, code, "application/json; charset=utf-8", o.toString().toByteArray())
 
     private fun send(out: OutputStream, code: Int, type: String, bytes: ByteArray) {
         val status = mapOf(200 to "OK", 403 to "Forbidden", 404 to "Not Found", 500 to "Server Error")[code] ?: "OK"
@@ -193,6 +199,8 @@ class SmartService : Service() {
 
     companion object {
         const val PORT = 8765
+        @Volatile var port = PORT                 // the one actually in use
+        @Volatile var refreshing = false
         fun ensure(ctx: Context) { ctx.startForegroundService(Intent(ctx, SmartService::class.java)) }
     }
 }

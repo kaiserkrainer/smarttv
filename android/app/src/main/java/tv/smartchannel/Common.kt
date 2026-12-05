@@ -16,7 +16,8 @@ import java.util.regex.Pattern
 
 /** Shared helpers: time, names, settings files, HTTP and the database. Mirrors common.py on the PC. */
 object T {
-    val LT: ZoneId = ZoneId.of("Europe/Vilnius")
+    /** The household's time zone: the box's own setting in the product edition, Vilnius for the home box. */
+    val LT: ZoneId = if (BuildConfig.PRODUCT) ZoneId.systemDefault() else ZoneId.of("Europe/Vilnius")
     fun now(): Long = System.currentTimeMillis() / 1000
     private val HM = DateTimeFormatter.ofPattern("HH:mm")
     fun hm(epoch: Long): String = Instant.ofEpochSecond(epoch).atZone(LT).format(HM)
@@ -70,17 +71,25 @@ object Names {
     }
 }
 
-/** config.json (provider login) and profile.json (household tastes) live in the app's files folder. */
+/**
+ * config.json (how to reach the TV service) and profile.json (household tastes) live in the app's files folder.
+ * The home edition ships both inside the app; the product edition starts without them and setup writes them.
+ * config.json is either {"type": "xtream", "server", "username", "password"} (a missing type means xtream)
+ * or {"type": "m3u", "playlist": url, "epg": url}.
+ */
 object Files {
     lateinit var dir: File
     fun init(ctx: Context) {
         dir = ctx.filesDir
         for (name in listOf("config.json", "profile.json")) {
             val f = File(dir, name)
-            if (!f.exists()) ctx.assets.open(name).use { input -> f.outputStream().use { input.copyTo(it) } }
+            if (!f.exists()) runCatching { ctx.assets.open(name).use { input -> f.outputStream().use { input.copyTo(it) } } }
         }
+        if (!File(dir, "profile.json").exists()) saveProfile(Setup.defaultProfile())
     }
+    fun configured(): Boolean = File(dir, "config.json").exists()
     fun config(): JSONObject = JSONObject(File(dir, "config.json").readText())
+    fun saveConfig(c: JSONObject) = File(dir, "config.json").writeText(c.toString(2))
     fun profile(): JSONObject = JSONObject(File(dir, "profile.json").readText())
     fun saveProfile(p: JSONObject) = File(dir, "profile.json").writeText(p.toString(2))
 }
@@ -105,11 +114,14 @@ object Net {
     }
     fun streamUrl(streamId: Long): String {
         val c = Files.config()
+        if (c.optString("type") == "m3u")      // playlist channels carry their own link
+            return Engine.db.readableDatabase.rawQuery("SELECT url FROM channels WHERE stream_id=?", arrayOf(streamId.toString()))
+                .use { if (it.moveToFirst()) it.getString(0) ?: "" else "" }
         return "${c.getString("server").trimEnd('/')}/live/${c.getString("username")}/${c.getString("password")}/$streamId.ts"
     }
 }
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 5) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 6) {
     override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
     override fun onCreate(db: SQLiteDatabase) {
         listOf(
@@ -129,7 +141,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 5) {
             """CREATE TABLE title_info (title_key TEXT PRIMARY KEY, title TEXT, kind TEXT, first_year INTEGER, genres TEXT,
                christmas INTEGER, quality INTEGER, updated INTEGER)""",
         ).forEach { db.execSQL(it) }
-        onUpgrade(db, 1, 5)
+        onUpgrade(db, 1, 6)
     }
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
         if (o < 2) db.execSQL("""CREATE TABLE IF NOT EXISTS show_info (title_key TEXT PRIMARY KEY, found INTEGER, fetched INTEGER,
@@ -139,6 +151,8 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 5) {
         if (o < 4) { db.execSQL("ALTER TABLE channels ADD COLUMN name_key TEXT"); db.execSQL("CREATE INDEX IF NOT EXISTS ix_channels_bucket ON channels(bucket)") }
         // the soundtrack languages each channel carries, noted when it plays (e.g. "cs,en" on a Czech sports channel)
         if (o < 5) db.execSQL("CREATE TABLE IF NOT EXISTS channel_audio (stream_id INTEGER PRIMARY KEY, langs TEXT, seen INTEGER)")
+        // channels from a playlist link (M3U) keep their own stream link
+        if (o < 6) db.execSQL("ALTER TABLE channels ADD COLUMN url TEXT")
     }
 
     fun meta(k: String): String? = readableDatabase.rawQuery("SELECT v FROM meta WHERE k=?", arrayOf(k)).use {

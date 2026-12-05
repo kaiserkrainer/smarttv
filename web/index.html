@@ -321,6 +321,44 @@
   .calm .seg button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
   @media (max-width: 560px) { .brand .word { font-size: 17px; } .brand .mark { width: 26px; height: 26px; } }
 
+  /* ---------- first-run setup (the product edition) ---------- */
+  .setup { position: fixed; inset: 0; z-index: 8; overflow-y: auto; background: var(--bg, #07011a); padding: max(24px, env(safe-area-inset-top)) 14px 40px; }
+  .setup[hidden] { display: none; }
+  .in-setup .app { display: none; }
+  .setup-card { max-width: 620px; margin: 0 auto; padding: 26px 24px; }
+  .setup .brand { display: flex; margin-bottom: 20px; }
+  .setup h2 { font: 600 24px/1.2 "Segoe UI", Roboto, system-ui, sans-serif; margin: 0 0 6px; }
+  .setup .lead { color: var(--muted); margin: 0 0 16px; }
+  .setup .help { color: var(--muted); font-size: 12.5px; margin-top: 6px; }
+  .setup .help.good { color: var(--good, #39ff9e); } .setup .help.bad { color: var(--bad, #ff3b5c); }
+  .step { display: grid; grid-template-columns: 30px 1fr; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
+  .step-n { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px;
+    background: var(--accent-soft, rgba(255, 43, 214, .15)); color: var(--accent-text, #ff9be9); }
+  .step h3 { margin: 3px 0 10px; font: 600 17px/1.2 "Segoe UI", Roboto, system-ui, sans-serif; }
+  .setup label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+  .setup label input:not([type=checkbox]), .setup label select { display: block; width: 100%; margin-top: 5px; background: var(--input, rgba(0, 0, 0, .35));
+    border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 11px 12px; font: 15px "Segoe UI", Roboto, sans-serif; outline: none; }
+  .setup label input:focus, .setup label select:focus { border-color: var(--accent, #ff2bd6); }
+  .setup label.tick { display: flex; gap: 10px; align-items: center; color: var(--text); font-size: 14px; margin-top: 12px; }
+  .setup label.tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent, #ff2bd6); flex: none; }
+  .setup .opt { opacity: .75; font-size: 12px; }
+  .seg.two { grid-template-columns: 1fr 1fr; }
+  .chips-pick { display: flex; flex-wrap: wrap; gap: 7px; }
+  .pick-chip { border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 999px; padding: 7px 13px; cursor: pointer;
+    font: 500 13.5px "Segoe UI", Roboto, sans-serif; display: inline-flex; align-items: center; gap: 6px; }
+  .pick-chip.on { border-color: var(--accent, #ff2bd6); background: var(--accent-soft, rgba(255, 43, 214, .15)); color: var(--accent-text, #ff9be9); }
+  .pick-chip b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--accent, #ff2bd6); color: var(--accent-ink, #fff); font-size: 11px; }
+  .row-check { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+  .row-check .help { margin: 0; }
+  .btn { border: 1px solid var(--line); background: var(--surface2, rgba(255, 255, 255, .06)); color: var(--text); border-radius: 10px; padding: 9px 16px;
+    font: 600 14px "Segoe UI", Roboto, sans-serif; cursor: pointer; }
+  .big.wide { width: 100%; flex-direction: row; justify-content: center; padding: 15px; font-size: 16px; margin-top: 16px; }
+  .svc-only .step.tastes, .svc-only .lead, .setup:not(.svc-only) .su-cancel { display: none; }
+  .su-cancel { background: none; border: 0; color: var(--muted); margin-top: 10px; cursor: pointer; font-size: 13.5px; width: 100%; }
+  .setup .bar { margin-top: 18px; }
+  .setup .bar > i { width: 30%; animation: suslide 1.6s ease-in-out infinite; }
+  @keyframes suslide { 0% { margin-left: 0; } 50% { margin-left: 70%; } 100% { margin-left: 0; } }
+
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -381,6 +419,58 @@
 </main>
 </div>
 
+<div class="setup" id="setup" hidden>
+  <div class="setup-card card">
+    <div class="brand"><svg class="mark" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M50 31 32 10M50 31 68 10"/><rect x="10" y="31" width="80" height="57" rx="11"/>
+      <circle cx="50" cy="59.5" r="7" fill="currentColor" stroke="none"/>
+      <path d="M36.2 71.1A18 18 0 0 1 36.2 47.9M63.8 47.9A18 18 0 0 1 63.8 71.1"/></svg><span class="word">Smart Channel</span></div>
+    <div id="setupForm">
+      <h2 id="suTitle">Set up Smart Channel</h2>
+      <p class="lead">Three quick steps. What you enter stays on your TV box.</p>
+      <div class="help bad" id="suFail" hidden>Couldn't load any channels with these details. Check them and try again.</div>
+      <section class="step"><div class="step-n">1</div><div>
+        <h3>Your TV service</h3>
+        <div class="seg two" id="svcType"><button data-type="xtream" class="on">Login details</button><button data-type="m3u">Playlist link</button></div>
+        <div class="svc" data-for="xtream">
+          <label>Server address<input id="suServer" placeholder="e.g. http://my-tv-service.com:8080" autocomplete="off" autocapitalize="off" inputmode="url"></label>
+          <label>Username<input id="suUser" autocomplete="off" autocapitalize="off"></label>
+          <label>Password<input id="suPass" type="password" autocomplete="off"></label>
+        </div>
+        <div class="svc" data-for="m3u" hidden>
+          <label>Playlist link (M3U)<input id="suList" placeholder="https://..." autocomplete="off" autocapitalize="off" inputmode="url"></label>
+          <label>Guide link (XMLTV) <span class="opt">if your provider gave you one</span><input id="suEpg" placeholder="https://..." autocomplete="off" autocapitalize="off" inputmode="url"></label>
+        </div>
+        <div class="row-check"><button class="btn" id="suCheck">Check</button><span class="help" id="suCheckMsg"></span></div>
+        <div class="help">Your TV service gives you these. Smart Channel doesn't include or sell any channels.</div>
+      </div></section>
+      <section class="step tastes"><div class="step-n">2</div><div>
+        <h3>Where you watch from</h3>
+        <div class="help" style="margin:0 0 10px">Pick your countries, the most important first. Their channels come first; others are only used for sport.</div>
+        <div class="chips-pick" id="suCountries"></div>
+      </div></section>
+      <section class="step tastes"><div class="step-n">3</div><div>
+        <h3>What you like</h3>
+        <div class="chips-pick" id="suGenres"></div>
+        <label>Favourite shows <span class="opt">separate with commas</span><input id="suFavs" placeholder="e.g. Grand Designs, Friends"></label>
+        <label>Sports and teams you follow <span class="opt">optional</span><input id="suSports" placeholder="e.g. Arsenal, snooker"></label>
+        <label class="tick"><input type="checkbox" id="suNews" checked>Skip the news</label>
+        <label class="tick"><input type="checkbox" id="suKids">Children at home (kids' shows before school and after 3 pm)</label>
+        <label>Hide TV series made before<select id="suYear"><option value="0">No limit</option><option>1980</option><option>1990</option><option>2000</option></select></label>
+        <div class="help">It learns the rest from what you watch.</div>
+      </div></section>
+      <button class="big primary wide" id="suGo">Start Smart Channel</button>
+      <div class="help" id="suGoMsg"></div>
+      <button class="su-cancel" id="suCancel">Cancel</button>
+    </div>
+    <div id="setupLoading" hidden>
+      <h2>Loading your channels…</h2>
+      <p class="lead" id="suProgress">This takes a minute or two. The TV starts playing by itself when it's ready.</p>
+      <div class="bar"><i></i></div>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 <div class="busy" id="busy"><div class="vhs"><span class="arrows">▶▶ </span><span id="busyText">Switching</span></div></div>
 <div class="modal" id="modal"><div class="card"><h2 class="chrome" id="modalTitle"></h2><p id="modalText"></p>
@@ -400,6 +490,8 @@
   <div class="field"><label>This channel</label>
     <div class="row2"><button class="big" id="wrongBtn" style="flex:1;flex-direction:row;justify-content:center;padding:11px">Wrong show on the TV?</button></div>
     <div class="help" id="wrongHelp">If the TV shows something other than what the app says, the provider's guide for that channel is wrong. Tap this and it won't be picked from the guide again.</div></div>
+  <div class="field" id="svcField" hidden><label>TV service</label>
+    <div class="row2"><span class="help" id="svcNow" style="flex:1;margin:0"></span><button class="big" id="svcChange" style="flex-direction:row;padding:10px 16px">Change</button></div></div>
   <div class="field"><label>TMDB key · film posters &amp; ratings</label>
     <div class="row2"><input id="tmdbKey" type="password" autocomplete="off" placeholder="TMDB API Read Access Token"><span class="pill" id="tmdbStatus">not set</span></div>
     <div class="help">Get it at themoviedb.org/settings/api (API Read Access Token; the API key works too).</div></div>
@@ -562,6 +654,11 @@ async function load() {
     const r = await fetch("/api/state", { cache: "no-store" });
     state = await r.json();
     if (state.theme && state.theme !== document.documentElement.dataset.theme) applyTheme(state.theme);   // changed on another device
+    const su = state.setup || {};
+    $("svcField").hidden = !su.product;
+    if (su.product && su.service) $("svcNow").textContent = su.service.type === "m3u" ? "Playlist link" : (su.service.server || "") + " · " + (su.service.username || "");
+    if (su.product && (!su.ready || suEditing)) { showSetup(su); return; }    // not set up yet, or its channels are loading
+    if (setupShown) hideSetup();
     const keys = { now: JSON.stringify(state.playing) + (state.playing ? "" : (state.picks[0] || {}).key),
                    picks: JSON.stringify(state.picks.map(p => [p.key, p.title, p.why, p.poster])),
                    hl: JSON.stringify(state.highlights), sc: JSON.stringify(state.schedule) };
@@ -575,6 +672,81 @@ async function load() {
     if (state.message) toast(state.message);
   } catch (e) { $("dot").classList.remove("on"); }
 }
+
+// ---- first-run setup (the product edition): the TV service, countries and tastes ----
+const SU_COUNTRIES = [["UK", "United Kingdom"], ["IE", "Ireland"], ["US", "United States"], ["CA", "Canada"], ["AU", "Australia"], ["NZ", "New Zealand"],
+  ["DE", "Germany"], ["FR", "France"], ["ES", "Spain"], ["IT", "Italy"], ["NL", "Netherlands"], ["PL", "Poland"], ["PT", "Portugal"],
+  ["SE", "Sweden"], ["NO", "Norway"], ["DK", "Denmark"], ["LT", "Lithuania"]];
+const SU_GENRES = [["drama", "Drama"], ["period", "Period drama"], ["comedy", "Comedy"], ["reality", "Reality"], ["quiz", "Quiz & game shows"],
+  ["property", "Property & renovation"], ["cooking", "Cooking"], ["documentary", "Documentaries"], ["nature", "Nature"], ["history", "History"],
+  ["crime", "Crime & thrillers"], ["scifi", "Sci-fi & fantasy"], ["music", "Music"], ["sport", "Sport"]];
+let suType = "xtream", suCountries = [], suGenres = new Set(), setupShown = false, suEditing = false, suSubmitted = 0;
+function suChips() {
+  $("suCountries").innerHTML = SU_COUNTRIES.map(([c, n]) => { const i = suCountries.indexOf(c);
+    return `<button class="pick-chip ${i >= 0 ? "on" : ""}" data-c="${c}">${i >= 0 ? `<b>${i + 1}</b>` : ""}${esc(n)}</button>`; }).join("");
+  $("suGenres").innerHTML = SU_GENRES.map(([g, n]) => `<button class="pick-chip ${suGenres.has(g) ? "on" : ""}" data-g="${g}">${esc(n)}</button>`).join("");
+  $("suCountries").querySelectorAll("button").forEach(b => b.onclick = () => {
+    const i = suCountries.indexOf(b.dataset.c); if (i >= 0) suCountries.splice(i, 1); else suCountries.push(b.dataset.c); suChips(); });
+  $("suGenres").querySelectorAll("button").forEach(b => b.onclick = () => {
+    suGenres.has(b.dataset.g) ? suGenres.delete(b.dataset.g) : suGenres.add(b.dataset.g); suChips(); });
+}
+function suSetType(t) {
+  suType = t;
+  document.querySelectorAll("#svcType button").forEach(b => b.classList.toggle("on", b.dataset.type === t));
+  document.querySelectorAll(".svc").forEach(d => d.hidden = d.dataset.for !== t);
+}
+document.querySelectorAll("#svcType button").forEach(b => b.onclick = () => suSetType(b.dataset.type));
+function suService() {
+  return suType === "m3u" ? { type: "m3u", playlist: $("suList").value.trim(), epg: $("suEpg").value.trim() }
+                          : { type: "xtream", server: $("suServer").value.trim(), username: $("suUser").value.trim(), password: $("suPass").value };
+}
+async function suPost(action, body) {
+  const r = await fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json", "X-Smart-Channel": "1" }, body: JSON.stringify(body) });
+  return r.json();
+}
+function suNote(id, text, ok) { const m = $(id); m.textContent = text; m.className = "help" + (ok === true ? " good" : ok === false ? " bad" : ""); }
+$("suCheck").onclick = async () => {
+  suNote("suCheckMsg", "Checking…");
+  try { const r = await suPost("setup_check", suService()); suNote("suCheckMsg", r.message, !!r.ok); }
+  catch (e) { suNote("suCheckMsg", "Couldn't reach the TV box.", false); }
+};
+$("suGo").onclick = async () => {
+  const serviceOnly = $("setup").classList.contains("svc-only");
+  if (!serviceOnly && !suCountries.length) { suNote("suGoMsg", "Pick at least one country.", false); return; }
+  const body = suService();
+  if (!serviceOnly) body.tastes = { countries: suCountries, genres: [...suGenres], favourites: $("suFavs").value, sports: $("suSports").value,
+    avoid_news: $("suNews").checked, kids: $("suKids").checked, min_year: +$("suYear").value };
+  $("suGo").disabled = true; suNote("suGoMsg", "Checking and saving…");
+  try {
+    const r = await suPost("setup", body);
+    suNote("suGoMsg", r.message, !!r.ok);
+    if (r.ok) { $("suPass").value = ""; suEditing = false; suSubmitted = Date.now(); load(); }
+  } catch (e) { suNote("suGoMsg", "Couldn't reach the TV box.", false); }
+  finally { $("suGo").disabled = false; }
+};
+$("suCancel").onclick = () => { suEditing = false; hideSetup(); load(); };
+$("svcChange").onclick = () => { $("settings").classList.remove("show"); suEditing = true; showSetup((state && state.setup) || {}, true); };
+function showSetup(su, serviceOnly) {
+  if (!setupShown || serviceOnly) {
+    setupShown = true; $("setup").hidden = false; document.body.classList.add("in-setup");
+    $("setup").classList.toggle("svc-only", !!serviceOnly || (su.configured && !!suEditing));
+    $("suTitle").textContent = serviceOnly ? "Change your TV service" : "Set up Smart Channel";
+    $("suGo").textContent = serviceOnly ? "Save" : "Start Smart Channel";
+    const s = su.service;
+    if (s) { suSetType(s.type === "m3u" ? "m3u" : "xtream"); $("suServer").value = s.server || ""; $("suUser").value = s.username || "";
+             $("suList").value = s.playlist || ""; $("suEpg").value = s.epg || ""; }
+    $("suPass").placeholder = s && s.type !== "m3u" ? "Leave empty to keep the saved one" : "";
+    suChips();
+  }
+  const grace = Date.now() - suSubmitted < 15000;              // loading starts a moment after saving
+  const failed = su.configured && !su.loading && !su.ready && !grace;
+  const form = suEditing || !su.configured || failed;
+  $("setupForm").hidden = !form; $("setupLoading").hidden = form;
+  $("suFail").hidden = !failed || suEditing;
+  if (!form) $("suProgress").textContent = (su.progress ? "Now: " + su.progress.replace(/^\S+\s/, "") + ". " : "") +
+    "This takes a minute or two. The TV starts playing by itself when it's ready.";
+}
+function hideSetup() { setupShown = false; $("setup").hidden = true; document.body.classList.remove("in-setup"); }
 
 $("refreshBtn").onclick = () => post("refresh");
 

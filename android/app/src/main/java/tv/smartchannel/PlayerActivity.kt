@@ -97,7 +97,17 @@ class PlayerActivity : Activity(), PlayerUi {
     private lateinit var summary: TextView
     private lateinit var newTag: TextView
     private lateinit var episodeDesc: TextView
-    private lateinit var legendRedLabel: TextView
+    private var legendRedLabel: TextView? = null        // only on remotes with colour buttons
+    private lateinit var actionRow: LinearLayout
+    private var actionSel = -1
+    // the expanded banner's buttons (◀ ▶ to choose, OK): Like and Never for remotes without colour buttons
+    private val actions: List<Pair<String, () -> org.json.JSONObject>> = listOf(
+        "♥  Like" to { Engine.like() }, "⊘  Never again" to { Engine.never() },
+        "Wrong show?" to { Engine.wrongGuide() }, "■  Stop" to { Engine.stop(openMyTvOnline = true) })
+    private lateinit var setupPanel: LinearLayout
+    private lateinit var setupUrl: TextView
+    private lateinit var setupQr: android.widget.ImageView
+    private lateinit var setupStatus: TextView
     private lateinit var legendOkLabel: TextView
     private var expanded = false
     @Volatile private var subsOn = false
@@ -173,8 +183,49 @@ class PlayerActivity : Activity(), PlayerUi {
         val pend = Engine.takePending()
         if (pend != null) play(Net.streamUrl(pend.streamId), pend)
         else if (playing == null) thread {               // opened from the launcher: start the smart channel
-            if (Engine.current() == null) Engine.start() else main.post { refreshInfo() }
+            if (!Setup.status().optBoolean("ready")) main.post { showSetup() }      // not set up yet, or channels still loading
+            else if (Engine.current() == null) Engine.start() else main.post { refreshInfo() }
         }
+    }
+
+    // ---------- first-run setup screen (the product edition; the home box only sees it while a fresh guide loads) ----------
+
+    private val setupTick = object : Runnable {
+        override fun run() { updateSetup(); main.postDelayed(this, 2000) }
+    }
+    private var setupQrFor = ""
+
+    private fun showSetup() {
+        setupPanel.visibility = View.VISIBLE
+        main.removeCallbacks(setupTick); main.post(setupTick)
+    }
+
+    private fun updateSetup() { thread {
+        val st = Setup.status()
+        main.post {
+            if (setupPanel.visibility != View.VISIBLE) return@post
+            if (st.optBoolean("ready")) {                 // channels are in: start watching
+                main.removeCallbacks(setupTick); setupPanel.visibility = View.GONE
+                thread { Engine.start() }
+                return@post
+            }
+            val url = st.optString("address")
+            setupUrl.text = url.removePrefix("http://").trimEnd('/')
+            if (url != setupQrFor) { setupQr.setImageBitmap(qr(url, dpi(176f))); setupQrFor = url }
+            setupStatus.text = when {
+                !st.optBoolean("configured") -> "Waiting for you to finish on your phone or computer…"
+                st.optBoolean("loading") -> "Loading your channels…  " + st.optString("progress").substringAfter(' ')
+                else -> "Couldn't load any channels. Open the address above to check your TV service."
+            }
+        }
+    } }
+
+    /** A QR code for the setup address (scan it with a phone camera). */
+    private fun qr(text: String, size: Int): android.graphics.Bitmap {
+        val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, size, size,
+            mapOf(com.google.zxing.EncodeHintType.MARGIN to 1))
+        val px = IntArray(size * size) { i -> if (m[i % size, i / size]) Color.BLACK else Color.WHITE }
+        return android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888)
     }
 
     override fun onStop() {
@@ -245,21 +296,25 @@ class PlayerActivity : Activity(), PlayerUi {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (event.repeatCount > 0 && keyCode !in listOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) return true
+        if (setupPanel.visibility == View.VISIBLE) return if (keyCode == KeyEvent.KEYCODE_BACK) { finish(); true } else true
         val listOpen = listPanel.visibility == View.VISIBLE
         when (keyCode) {
-            KeyEvent.KEYCODE_CHANNEL_UP -> act { Engine.skip() }
-            KeyEvent.KEYCODE_CHANNEL_DOWN -> act { Engine.back() }
+            // CH+/CH- on IPTV remotes; fast-forward/rewind on remotes without channel buttons (Fire TV, Google TV)
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT -> act { Engine.skip() }
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> act { Engine.back() }
             KeyEvent.KEYCODE_PROG_RED -> if (expanded) { collapseBanner(); act { Engine.wrongGuide() } } else act { Engine.never() }
             KeyEvent.KEYCODE_PROG_GREEN -> act { Engine.like() }
-            KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_DPAD_RIGHT -> if (listOpen) hideList() else showList()
+            KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_MENU -> if (listOpen) hideList() else showList()
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (expanded && !listOpen) moveAction(1) else if (listOpen) hideList() else showList()
             KeyEvent.KEYCODE_PROG_BLUE -> act { Engine.stop(openMyTvOnline = true) }
-            KeyEvent.KEYCODE_DPAD_LEFT -> if (listOpen) hideList() else playing?.let { showBanner(it) }
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (expanded && !listOpen) moveAction(-1) else if (listOpen) hideList() else playing?.let { showBanner(it) }
             KeyEvent.KEYCODE_DPAD_UP -> if (listOpen) moveSel(-1) else playing?.let { showBanner(it) }
             KeyEvent.KEYCODE_DPAD_DOWN -> if (listOpen) moveSel(1) else playing?.let { showBanner(it) }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_GUIDE ->
                 if (listOpen) { val c = listItems.getOrNull(listSel); hideList(); if (c != null) act { Engine.close("next"); Engine.start(c) } }
                 else if (banner.alpha < 0.1f) playing?.let { showBanner(it) }
                 else if (!expanded) expandBanner()
+                else if (actionSel >= 0) { val a = actions[actionSel]; collapseBanner(); act { a.second() } }
                 else collapseBanner()
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> player.playWhenReady = !player.playWhenReady
             KeyEvent.KEYCODE_CAPTIONS -> toggleSubtitles()
@@ -297,7 +352,7 @@ class PlayerActivity : Activity(), PlayerUi {
 
     private fun showBanner(c: Candidate) {
         if (expanded) { expanded = false; summary.maxLines = 2; why.maxLines = 1; episodeDesc.visibility = View.GONE
-            legendRedLabel.text = "never"; legendOkLabel.text = "more info" }
+            legendRedLabel?.text = "never"; legendOkLabel.text = "more info"; actionSel = -1; actionRow.visibility = View.GONE }
         title.text = c.title
         val now = T.now()
         sub.text = "${c.channel}  ·  ${T.hm(c.start)}–${T.hm(c.stop)}"
@@ -351,14 +406,34 @@ class PlayerActivity : Activity(), PlayerUi {
             background = GradientDrawable().apply { cornerRadius = dp(6f); setColor(look.keyBg); setStroke(dpi(1f), look.keyStroke) } }
         val ring = if (look.id == "white") Color.argb(90, 0, 0, 0) else Color.argb(200, 255, 255, 255)
         fun dot(c: Int) = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dpi(if (look.retro) 2f else 1f), ring) } }
-        row.addView(key("CH+")); row.addView(label("next"))
-        row.addView(key("CH−")); row.addView(label("back"))
+        // IPTV remotes have CH+/CH- and colour buttons; Fire TV / Google TV remotes have fast-forward/rewind and a menu button
+        val channelKeys = android.view.KeyCharacterMap.deviceHasKey(KeyEvent.KEYCODE_CHANNEL_UP)
+        val colourKeys = android.view.KeyCharacterMap.deviceHasKey(KeyEvent.KEYCODE_PROG_RED)
+        row.addView(key(if (channelKeys) "CH+" else "▶▶")); row.addView(label("next"))
+        row.addView(key(if (channelKeys) "CH−" else "◀◀")); row.addView(label("back"))
         row.addView(key("OK")); legendOkLabel = label("more info"); row.addView(legendOkLabel)
-        for ((c, t) in listOf(RED to "never", GREEN to "like", YEL to "list", BLUE to "stop")) {
+        legendRedLabel = null
+        if (colourKeys) for ((c, t) in listOf(RED to "never", GREEN to "like", YEL to "list", BLUE to "stop")) {
             row.addView(dot(c), LinearLayout.LayoutParams(dpi(16f), dpi(16f)))
             val l = label(t); row.addView(l); if (c == RED) legendRedLabel = l
-        }
+        } else { row.addView(key("☰")); row.addView(label("list")) }
         return row
+    }
+
+    /** ◀ ▶ in the expanded banner: choose one of its buttons (OK then does it). */
+    private fun moveAction(d: Int) {
+        actionSel = if (actionSel < 0) (if (d > 0) 0 else actions.size - 1) else (actionSel + d).mod(actions.size)
+        legendOkLabel.text = "select"
+        renderActions()
+        main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 30_000)
+    }
+
+    private fun renderActions() {
+        for (i in 0 until actionRow.childCount) (actionRow.getChildAt(i) as TextView).apply {
+            val on = i == actionSel
+            setTextColor(if (on) look.accentInk else look.text)
+            background = GradientDrawable().apply { cornerRadius = dp(8f); setColor(if (on) look.accent else look.keyBg); setStroke(dpi(1f), if (on) look.accent else look.keyStroke) }
+        }
     }
 
     /** OK / Info while the banner is up: show everything about the episode. */
@@ -370,7 +445,8 @@ class PlayerActivity : Activity(), PlayerUi {
         val ep = c.descr.trim()
         if (ep.isNotEmpty() && !summary.text.contains(ep.take(40))) { episodeDesc.text = "This episode: $ep"; episodeDesc.visibility = View.VISIBLE }
         if (summary.text.isNullOrBlank() && ep.isEmpty()) { summary.text = "No description in the guide for this one."; summary.visibility = View.VISIBLE }
-        legendRedLabel.text = "wrong show?"; legendOkLabel.text = "less"
+        legendRedLabel?.text = "wrong show?"; legendOkLabel.text = "less"
+        actionSel = -1; renderActions(); actionRow.visibility = View.VISIBLE
         fillNextLines(true)
         main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 30_000)
     }
@@ -378,7 +454,8 @@ class PlayerActivity : Activity(), PlayerUi {
     private fun collapseBanner() {
         expanded = false
         summary.maxLines = 2; why.maxLines = 1; episodeDesc.visibility = View.GONE
-        legendRedLabel.text = "never"; legendOkLabel.text = "more info"
+        legendRedLabel?.text = "never"; legendOkLabel.text = "more info"
+        actionSel = -1; actionRow.visibility = View.GONE
         if (playing != null) fillNextLines(false)
         main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 7000)
     }
@@ -562,6 +639,10 @@ class PlayerActivity : Activity(), PlayerUi {
         chRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
             addView(labelView("CH+"), LinearLayout.LayoutParams(dpi(96f), WRAP_CONTENT)); addView(chNext) }
         textCol.addView(chRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
+        actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
+        for ((label, _) in actions) actionRow.addView(TextView(this).apply { text = label; textSize = 15f; typeface = MEDIUM
+            setPadding(dpi(16f), dpi(8f), dpi(16f), dpi(8f)) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dpi(10f) })
+        textCol.addView(actionRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(14f) })
         textCol.addView(buildLegend(), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(14f) })
         overlay.addView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
             if (!retro) { leftMargin = dpi(40f); rightMargin = dpi(40f); bottomMargin = dpi(28f) } })
@@ -601,6 +682,27 @@ class PlayerActivity : Activity(), PlayerUi {
                 setStroke(dpi(if (retro) 1.5f else 1f), if (retro) MAGENTA else look.panelStroke) }
         }
         overlay.addView(toast, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dpi(36f) })
+
+        // first-run setup: the logo, an address and QR code to open on a phone, and how it's going
+        val wasSettingUp = ::setupPanel.isInitialized && setupPanel.visibility == View.VISIBLE
+        setupPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = if (wasSettingUp) View.VISIBLE else View.GONE
+            setBackgroundColor(if (look.id == "white") Color.rgb(246, 244, 239) else if (retro) Color.rgb(10, 2, 32) else Color.rgb(14, 14, 15))
+            setPadding(dpi(60f), dpi(20f), dpi(60f), dpi(20f))
+        }
+        setupPanel.addView(LogoView(this, look.accent), LinearLayout.LayoutParams(dpi(56f), dpi(56f)).apply { bottomMargin = dpi(12f) })
+        setupPanel.addView(TextView(this).apply { text = "Welcome to Smart Channel"; textSize = 30f; typeface = MEDIUM; setTextColor(look.text); gravity = Gravity.CENTER })
+        setupPanel.addView(TextView(this).apply { text = "To set it up, open this address on a phone or computer on the same Wi-Fi, or scan the code:"
+            textSize = 17f; setTextColor(look.text2); gravity = Gravity.CENTER; setPadding(0, dpi(10f), 0, dpi(6f)) })
+        setupUrl = TextView(this).apply { textSize = 28f; typeface = MEDIUM; setTextColor(look.accentText); gravity = Gravity.CENTER }
+        setupPanel.addView(setupUrl)
+        setupQr = android.widget.ImageView(this).apply { setPadding(dpi(10f), dpi(10f), dpi(10f), dpi(10f))
+            background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(Color.WHITE) } }
+        setupPanel.addView(setupQr, LinearLayout.LayoutParams(dpi(196f), dpi(196f)).apply { topMargin = dpi(12f); bottomMargin = dpi(12f) })
+        setupStatus = TextView(this).apply { textSize = 17f; setTextColor(look.muted); gravity = Gravity.CENTER }
+        setupPanel.addView(setupStatus)
+        overlay.addView(setupPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        setupQrFor = ""
     }
 
     companion object { const val VIDEO_ID = 0x5c01 }

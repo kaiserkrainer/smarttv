@@ -3,13 +3,14 @@
 One TV channel that picks what to watch for you from a huge IPTV line-up. It reads the TV guide for every channel,
 ranks what's on against your household's tastes, plays the best pick, and learns from what you skip, like and watch.
 
-Built for a Formuler Z11 Pro MAX (Android 11 TV box) with an Xtream Codes IPTV subscription.
+Built for a Formuler Z11 Pro MAX (Android 11 TV box) with an Xtream Codes IPTV subscription, and now also as a product
+edition for any Android TV box: Fire TV Sticks, Google TV and Android TV devices (see below).
 
 ## What's here
 
 | Folder / file | What it is |
 |---|---|
-| `android/app` | **The app that runs on the TV box.** Plays the picks full screen (Google Media3), shows a banner with what's on, why it was picked and what's next, handles the remote, refreshes the guide, looks up show details and artwork, runs the optional AI jobs, and serves the tablet/phone app. |
+| `android/app` | **The app that runs on the TV box**, in two editions: `home` (one household's own box, with its login and tastes built in) and `product` (for anyone: set up from a phone on first start). Plays the picks full screen (Google Media3), shows a banner with what's on, why it was picked and what's next, handles the remote, refreshes the guide, looks up show details and artwork, runs the optional AI jobs, and serves the tablet/phone app. |
 | `android/remote` | **The phone app**: a tiny Android app that finds the box on the home Wi-Fi and shows its app full screen. |
 | `windows` | **The Windows app** (`Smart Channel.exe`) for a Windows tablet or PC: finds the box on the home Wi-Fi by itself, remembers it, and opens the tablet app in its own window. |
 | `web/index.html` | **The tablet/phone app**: now playing, up next, skip order, highlights, volume, subtitles, your preferences and settings. Served by the box at `http://<box-ip>:8765/`. |
@@ -27,6 +28,33 @@ The logo is a TV with a two-pronged aerial and an "on air" signal on its screen,
 in three places: `windows/SmartChannel.cs` (which also makes every icon: the Windows icon, the page's favicon, and the
 Android launcher icon and TV banner via `--make-android-art icon.png banner.png`), `android/app/.../Look.kt` (the TV
 banner) and an SVG in `web/index.html`.
+
+## Two editions
+
+| | `home` | `product` |
+|---|---|---|
+| App id | `tv.smartchannel` | `tv.smartchannel.player` (both can sit on one box) |
+| Android | 11+ | 8+ (older Fire TV Sticks run Fire OS 7, i.e. Android 9) |
+| TV service | `config.json` built in (`android/app/src/home/assets/`, never committed) | entered on first start |
+| Tastes | `profile.json` built in | asked on first start, then learned |
+| Time zone | Europe/Vilnius | the box's own setting |
+| Lithuanian guide from tv3.lt | yes | no |
+
+**First start (product):** the TV shows a welcome screen with an address and a QR code. On a phone or computer on the same
+Wi-Fi, the setup page asks for:
+1. the TV service: an IPTV login (server, username, password) or a playlist link (M3U) with its guide link (XMLTV, plain
+   or gzipped; many playlists name their guide in the header). A provider's `get.php?username=...` playlist link is used as
+   the login it really is. **Check** tries it before anything is saved.
+2. the countries the household watches, most important first. Their channels count as "home"; channels from elsewhere
+   are only used for sport. Country prefixes are matched loosely ("UK" also covers "GB" and "EN", "IE" covers "IR").
+   A playlist without prefixes counts as all home.
+3. tastes: genres, favourite shows, sports and teams, skip the news, children at home, hide old series.
+
+Then it loads the channels and the TV starts playing by itself. **Settings → TV service → Change** fixes a typo later.
+Everything entered stays on the box. Smart Channel is a player only: it doesn't include, sell or point to any channels.
+
+If port 8765 is taken (another app, or the home edition on the same box) the box uses the next free one (8766...), and the
+welcome screen shows the right address.
 
 ## How it picks
 
@@ -66,13 +94,17 @@ for your sports; details for titles nobody else knows; schedules for Lithuanian 
 
 | Button | What it does |
 |---|---|
-| CH+ / CH− | next pick / back to the previous one |
+| CH+ / CH− (or ⏩ / ⏪ on Fire TV and Google TV remotes) | next pick / back to the previous one |
 | OK or Info | show the banner (with what plays next and what CH+ would switch to); press again for the full episode details and the next three of each |
 | Red | never show this again (while the banner is expanded: this channel's guide is wrong) |
 | Green | like |
-| Yellow or ▶ | the skip-order list (▲▼ choose, OK watch) |
+| Yellow, ▶ or ☰ (menu) | the skip-order list (▲▼ choose, OK watch) |
+| ◀ ▶ then OK, in the expanded banner | Like, Never again, Wrong show? or Stop (for remotes without colour buttons) |
 | Blue | stop and go back to the IPTV app |
 | Subtitles / CC (if the remote has one) | subtitles on or off |
+
+The key hints on the banner follow the remote: CH+/CH− and the colour dots on remotes that have them, ⏩/⏪ and ☰
+otherwise. If there's nothing else worth switching to, Next stays on the current programme.
 
 **Soundtracks:** where a channel carries more than one, the player picks English (Lithuanian on Lithuanian channels). It
 notes which soundtracks each channel has, and a foreign sports channel heard carrying English commentary is no longer
@@ -84,16 +116,18 @@ feeds don't). When it's on, subtitles appear as soon as you land on a channel th
 
 ## Setting up
 
-1. Copy `config.example.json` → `config.json` and `profile.example.json` → `profile.json`, fill them in, and copy both
-   into `android/app/src/main/assets/`.
-2. Build both apps (Android SDK with platform 35, JDK 17–21):
+1. For the home edition: copy `config.example.json` → `config.json` and `profile.example.json` → `profile.json`, fill
+   them in, and put both in `android/app/src/home/assets/`. (The product edition needs neither.)
+2. Build (Android SDK with platform 35, JDK 17–21):
    ```
    cd android
-   gradle assembleDebug
+   gradle :app:assembleHomeDebug :app:assembleProductDebug :remote:assembleDebug
    ```
-   On Windows, if the build fails with "Invalid file path", pass `-PbuildRoot=C:\short\folder` to keep build output on
-   a short path.
-3. Install the box app with `adb install -r app-debug.apk`, then open **Smart Channel** from the box's home screen.
+   This makes `app-home-debug.apk`, `app-product-debug.apk` and the phone app `remote-debug.apk`. On Windows, if the build
+   fails with "Invalid file path", pass `-PbuildRoot=C:\short\folder` to keep build output on a short path.
+3. Install the box app with `adb install -r app-home-debug.apk` (or `app-product-debug.apk`; on a Fire TV Stick, turn on
+   Developer options → ADB debugging, or sideload the file with the Downloader app), then open **Smart Channel** from the
+   home screen.
 4. To offer the phone app for download from the box:
    ```
    adb push remote-debug.apk /data/local/tmp/remote.apk
@@ -109,8 +143,8 @@ feeds don't). When it's on, subtitles appear as soon as you land on a channel th
    next to it is the app on its own, if you'd rather just copy one file.) It needs Microsoft Edge, which Windows already
    has. If it can't find the box it asks for the address.
 
-   Note: the TV box's APK has your `config.json` (IPTV login) and `profile.json` built in, so never share that file. The
-   phone app and the Windows app contain nothing personal.
+   Note: the home edition's APK has your `config.json` (IPTV login) and `profile.json` built in, so never share that file.
+   The product edition, the phone app and the Windows app contain nothing personal.
 6. Or open `http://<box-ip>:8765/` in any browser on a tablet or PC. In **Settings** you can add:
    - a **TMDB** key (film posters and ratings): https://www.themoviedb.org/settings/api
    - an **Anthropic API** key and pick the model (Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5):

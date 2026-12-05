@@ -240,8 +240,8 @@ object Picker {
                     val name = c.getString(1) ?: ""; val cat = c.getString(2) ?: ""; val lang = c.getString(3) ?: ""
                     if (EVENT_DONE.hit(name) || teamHit("$name $cat".lowercase(), teamPats).isEmpty() || !eventIsToday(name, now)) continue
                     val res = scoreItem(name, "", "", "", cat, name, "event", "", null, null,
-                        listOf("match stream" + if (lang == "en" || lang == "lt") "" else ", foreign")) ?: continue
-                    res.score -= (if (lang != "en" && lang != "lt") 3 else 0) + (if (LIVE.hit(name)) 0 else 6)
+                        listOf("match stream" + if (Pool.isHome(lang)) "" else ", foreign")) ?: continue
+                    res.score -= (if (!Pool.isHome(lang)) 3 else 0) + (if (LIVE.hit(name)) 0 else 6)
                     add(res, name, "sport", "", cat, c.getLong(0), "ev:${c.getLong(0)}", now, now + 7200)
                 }
             }

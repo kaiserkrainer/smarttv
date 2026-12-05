@@ -30,7 +30,49 @@ object Pool {
     private val LT_CATS = Pattern.compile("^LT\\s*\\|", I)
     private val FRENCH_CA = Pattern.compile("^CA\\s*\\|\\s*(FRENCH|FOREIGN)", I)
 
-    fun bucket(name0: String, cat: String, hasEpg: Boolean): Pair<String, String> {
+    // ---- the product edition: "home" channels are those of the countries chosen in setup ----
+    private val ALIASES = mapOf(
+        "UK" to setOf("UK", "GB", "EN", "ENG"), "IE" to setOf("IE", "IRL", "IRE", "IR"), "US" to setOf("US", "USA"),
+        "CA" to setOf("CA", "CAN"), "AU" to setOf("AU", "AUS"), "NZ" to setOf("NZ"), "DE" to setOf("DE", "GER", "DEU"),
+        "FR" to setOf("FR", "FRA"), "ES" to setOf("ES", "ESP"), "IT" to setOf("IT", "ITA"), "NL" to setOf("NL", "NED", "NLD"),
+        "PL" to setOf("PL", "POL"), "PT" to setOf("PT", "POR", "PRT"), "SE" to setOf("SE", "SWE"), "NO" to setOf("NO", "NOR"),
+        "DK" to setOf("DK", "DEN", "DNK"), "LT" to setOf("LT", "LTU"))
+    /** The prefixes providers use for a country: "UK" also covers "GB" and "EN", "IE" covers "IR" and "IRL"... */
+    fun codesFor(country: String): Set<String> = ALIASES[country.uppercase()] ?: setOf(country.uppercase())
+    @Volatile private var home: Set<String> = emptySet()
+    fun setCountries(countries: List<String>) { home = countries.flatMap { codesFor(it) }.toSet() }
+
+    /** "UK| BBC One", a category "UK: Sports", or a playlist's tvg-country -> "UK"; "" when nothing says. */
+    fun region(name: String, cat: String, hint: String = ""): String {
+        for (s in listOf(hint, Names.prefix(name), Names.prefix(cat))) {
+            val p = s.trim().uppercase()
+            if (p.length in 2..3 && p.all { it.isLetter() }) return p
+        }
+        return ""
+    }
+
+    /** The channels the household watches: English/Lithuanian on the home box, the chosen countries in the product. */
+    fun isHome(lang: String) = lang == "en" || lang == "lt" || lang == "home"
+
+    private fun productBucket(name0: String, cat: String, hasEpg: Boolean, hint: String): Pair<String, String> {
+        val name = name0.trim()
+        if (name.isEmpty() || SEPARATOR.matcher(name).find() || EMPTY.matcher(name).find()) return "skip" to ""
+        val r = region(name, cat, hint)
+        val isHomeChannel = home.isEmpty() || r.isEmpty() || r in home   // a playlist without country prefixes is all "home"
+        val is247 = Regex("^\\s*24/7").containsMatchIn(name) || "24/7" in cat
+        val isEvent = EVENT.matcher(name).find() && !hasEpg && !is247
+        val isSport = SPORT.matcher(name).find() || SPORT.matcher(cat).find()
+        if (isHomeChannel) {
+            if (is247) return "loop247" to "home"
+            if (isEvent) return "event" to "home"
+            return (if (hasEpg) "main" else "main_noguide") to "home"
+        }
+        if (isSport) return (if (isEvent) "event" else "foreign_sport") to "other"
+        return "skip" to ""
+    }
+
+    fun bucket(name0: String, cat: String, hasEpg: Boolean, hint: String = ""): Pair<String, String> {
+        if (BuildConfig.PRODUCT) return productBucket(name0, cat, hasEpg, hint)
         val name = name0.trim()
         if (SEPARATOR.matcher(name).find() || EMPTY.matcher(name).find()) return "skip" to ""
         var lang = ""
@@ -54,7 +96,10 @@ object Pool {
     }
 }
 
-/** Downloads the provider's channel list and guide and loads them into the database (port of refresh.py). */
+/**
+ * Downloads the channel list and guide and loads them into the database (port of refresh.py): from an Xtream login
+ * (player_api.php + xmltv.php) or from a playlist link (M3U) with its guide (XMLTV, plain or gzipped).
+ */
 class Guide(private val db: Db, private val log: (String) -> Unit) {
     private val dir get() = Files.dir
 
@@ -64,8 +109,19 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
                "&password=" + URLEncoder.encode(c.getString("password"), "UTF-8")
     }
 
+    private fun fresh(f: File, force: Boolean) = !force && f.exists() && System.currentTimeMillis() - f.lastModified() < 6 * 3600_000L
+
     fun refresh(force: Boolean = false) {
         val c = Files.config()
+        Pool.setCountries(Files.profile().strList("countries"))
+        if (c.optString("type") == "m3u") fetchPlaylist(c, force) else fetchXtream(c, force)
+        loadProgrammes()
+        if (!BuildConfig.PRODUCT) LtGuide(db, log).fill()          // tv3.lt is only used for the home box
+        db.setMeta("refreshed", T.now().toString())
+        log("guide refreshed")
+    }
+
+    private fun fetchXtream(c: JSONObject, force: Boolean) {
         val base = c.getString("server").trimEnd('/')
         val targets = mapOf(
             "get_live_categories.json" to "$base/player_api.php?${auth()}&action=get_live_categories",
@@ -74,15 +130,81 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
         )
         for ((name, url) in targets) {
             val f = File(dir, name)
-            if (!force && f.exists() && System.currentTimeMillis() - f.lastModified() < 6 * 3600_000L) continue
+            if (fresh(f, force)) continue
             log("downloading $name")
             Net.toFile(url, f)
         }
         loadChannels()
-        loadProgrammes()
-        LtGuide(db, log).fill()
-        db.setMeta("refreshed", T.now().toString())
-        log("guide refreshed")
+    }
+
+    private fun fetchPlaylist(c: JSONObject, force: Boolean) {
+        val list = File(dir, "playlist.m3u")
+        if (!fresh(list, force)) { log("downloading the playlist"); Net.toFile(c.getString("playlist"), list) }
+        val epgUrl = c.optString("epg").ifBlank { playlistGuideLink(list) }     // many playlists name their guide in the header
+        val epg = File(dir, "epg.xml")
+        if (epgUrl.isNotBlank() && !fresh(epg, force)) { log("downloading the guide"); Net.toFile(epgUrl, epg) }
+        loadPlaylist(list)
+    }
+
+    private fun playlistGuideLink(f: File): String {
+        val head = f.bufferedReader().use { it.readLine() ?: "" }
+        return Regex("(?:url-tvg|x-tvg-url)=\"([^\"]+)\"").find(head)?.groupValues?.get(1)?.split(',')?.first()?.trim() ?: ""
+    }
+
+    private val ATTR = Regex("([A-Za-z0-9-]+)=\"([^\"]*)\"")
+
+    /** A playlist channel's id: the same link always gets the same number, so history and skips survive a refresh. */
+    private fun stableId(url: String): Long {
+        val d = java.security.MessageDigest.getInstance("SHA-1").digest(url.toByteArray())
+        var v = 0L
+        for (i in 0 until 6) v = (v shl 8) or (d[i].toLong() and 0xff)
+        return v
+    }
+
+    private fun loadPlaylist(f: File) {
+        flagged = db.keys("SELECT chan_key FROM wrong_guide")
+        val w = db.writableDatabase
+        w.beginTransaction()
+        try {
+            w.delete("channels", null, null)
+            var kept = 0; var total = 0
+            var info: String? = null
+            f.bufferedReader().useLines { lines ->
+                for (raw in lines) {
+                    val line = raw.trim()
+                    if (line.startsWith("#EXTINF", ignoreCase = true)) { info = line; continue }
+                    if (line.isEmpty() || line.startsWith("#")) continue
+                    val inf = info ?: continue
+                    info = null; total++
+                    val attrs = ATTR.findAll(inf).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+                    // the name follows the first comma after the attributes (attribute values may contain commas)
+                    val q = inf.lastIndexOf('"'); val comma = inf.indexOf(',', if (q >= 0) q else 0)
+                    val name = (if (comma >= 0) inf.substring(comma + 1).trim() else "").ifEmpty { attrs["tvg-name"] ?: "" }
+                    val catchup = (attrs["catchup-days"] ?: attrs["timeshift"])?.toIntOrNull() ?: 0
+                    if (store(w, stableId(line), name, attrs["group-title"] ?: "", attrs["tvg-id"] ?: "", catchup, line, attrs["tvg-country"] ?: "")) kept++
+                }
+            }
+            w.setTransactionSuccessful()
+            log("channels kept: $kept of $total")
+        } finally { w.endTransaction() }
+    }
+
+    /** Sorts one channel into a bucket and stores it; false if it's not one we'd ever play. */
+    private fun store(w: SQLiteDatabase, streamId: Long, name0: String, cat: String, epgId: String, catchup: Int, url: String?, hint: String): Boolean {
+        val name = name0.trim()
+        val epg = trustedGuide(name, epgId)
+        val (bucket, lang) = Pool.bucket(name, cat, epg.isNotEmpty(), hint)
+        if (bucket == "skip") return false
+        val key = Names.channelKey(name)
+        w.insertWithOnConflict("channels", null, ContentValues().apply {
+            put("stream_id", streamId); put("name", name); put("category", cat); put("epg_id", epg)
+            put("bucket", bucket); put("lang", lang); put("catchup_days", catchup); put("chan_key", key)
+            put("quality", Names.qualityRank(name)); if (url != null) put("url", url)
+            put("guide_key", if (epg.isNotEmpty()) "epg:$epg" else if (lang == "lt") "lt:$key" else "")
+            if (bucket == "loop247" || bucket == "main_noguide")   // what the channel's name says it plays
+                put("name_key", Names.titleKey(Names.PREFIX.matcher(name).replaceFirst("").replace(LOOP_PREFIX, "")))
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+        return true
     }
 
     private fun loadChannels() {
@@ -113,23 +235,9 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
                         }
                     }
                     jr.endObject()
-                    val name = (s["name"] ?: "").trim()
-                    val cat = cats[s["category_id"]] ?: ""
-                    val epg = trustedGuide(name, s["epg_channel_id"] ?: "")
-                    val (bucket, lang) = Pool.bucket(name, cat, epg.isNotEmpty())
-                    if (bucket == "skip") continue
                     val streamId = s["stream_id"]?.toLongOrNull() ?: continue
-                    val key = Names.channelKey(name)
                     val catchup = if (s["tv_archive"] == "1") s["tv_archive_duration"]?.toIntOrNull() ?: 0 else 0
-                    w.insertWithOnConflict("channels", null, ContentValues().apply {
-                        put("stream_id", streamId); put("name", name); put("category", cat); put("epg_id", epg)
-                        put("bucket", bucket); put("lang", lang); put("catchup_days", catchup); put("chan_key", key)
-                        put("quality", Names.qualityRank(name))
-                        put("guide_key", if (epg.isNotEmpty()) "epg:$epg" else if (lang == "lt") "lt:$key" else "")
-                        if (bucket == "loop247" || bucket == "main_noguide")   // what the channel's name says it plays
-                            put("name_key", Names.titleKey(Names.PREFIX.matcher(name).replaceFirst("").replace(LOOP_PREFIX, "")))
-                    }, SQLiteDatabase.CONFLICT_REPLACE)
-                    kept++
+                    if (store(w, streamId, s["name"] ?: "", cats[s["category_id"]] ?: "", s["epg_channel_id"] ?: "", catchup, null, "")) kept++
                 }
                 jr.endArray()
             }
@@ -139,7 +247,7 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
     }
 
     private val FREE_STREAMING = Regex("fast|pluto|samsung|roku|stirr|xumo|freevee", RegexOption.IGNORE_CASE)
-    private val WEST = Regex("\b(west|pacific)\b", RegexOption.IGNORE_CASE)
+    private val WEST = Regex("\\b(west|pacific)\\b", RegexOption.IGNORE_CASE)
     private var flagged: Set<String> = emptySet()
 
     /**
@@ -165,6 +273,13 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
         XMLTV_NOZ.parse(v.trim().take(14))!!.time / 1000
     }
 
+    /** Guide files are often served gzipped (.xml.gz); tell by the first two bytes. */
+    private fun openMaybeGzipped(f: File): java.io.InputStream {
+        val bin = f.inputStream().buffered(1 shl 16)
+        bin.mark(2); val a = bin.read(); val b = bin.read(); bin.reset()
+        return if (a == 0x1f && b == 0x8b) java.util.zip.GZIPInputStream(bin, 1 shl 16).buffered(1 shl 16) else bin
+    }
+
     private fun loadProgrammes() {
         val wanted = db.keys("SELECT DISTINCT epg_id FROM channels WHERE epg_id != '' AND bucket IN ('main','foreign_sport')")
         val now = T.now(); val lo = now - 6 * 3600; val hi = now + 48 * 3600
@@ -174,8 +289,10 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
         try {
             w.delete("programmes", "source='provider'", null)
             w.delete("programmes", "stop < ?", arrayOf((now - 86400).toString()))
+            val epg = File(dir, "epg.xml")
+            if (!epg.exists()) { w.setTransactionSuccessful(); log("no guide for these channels"); return }
             val p = Xml.newPullParser()
-            File(dir, "epg.xml").inputStream().buffered(1 shl 16).use { input ->
+            openMaybeGzipped(epg).use { input ->
                 p.setInput(input, null)
                 var cid: String? = null; var st = 0L; var sp = 0L
                 var title = ""; var desc = ""; var cat = ""; var field: String? = null

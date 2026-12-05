@@ -3,6 +3,7 @@ config.json
 profile.json
 android/app/src/main/assets/config.json
 android/app/src/main/assets/profile.json
+android/app/src/home/assets/
 
 # Downloaded guide data, viewing history, logs
 data/
