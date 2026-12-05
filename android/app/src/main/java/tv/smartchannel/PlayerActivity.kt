@@ -41,8 +41,10 @@ private val YELLOW = Color.rgb(255, 224, 102); private val CYAN = Color.rgb(41, 
 private val DISPLAY: Typeface = Typeface.create(Typeface.create("sans-serif-black", Typeface.NORMAL), Typeface.BOLD_ITALIC)
 private val SCRIPT: Typeface = Typeface.create("cursive", Typeface.BOLD)
 private val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-/** The gap of picture left round the banner: left, right and below (and above too when expanded). 40dp = 80px on a 1080p TV. */
+/** The gap of picture left of and right of the banner. 40dp = 80px on a 1080p TV. */
 private const val GAP = 40f
+/** The small gap from the edge of the screen (about 1 cm on a typical TV): below the banner, above it too when expanded, and round the list. */
+private const val EDGE = 10f
 
 /** Text painted in 80s chrome (sky, a dark horizon line, then a sunset) with a dark outline for contrast. */
 class ChromeText(ctx: Context) : TextView(ctx) {
@@ -95,6 +97,11 @@ class PlayerActivity : Activity(), PlayerUi {
     private lateinit var upNext: TextView
     private lateinit var chNext: TextView
     private lateinit var chRow: LinearLayout
+    private lateinit var listClock: TextView
+    private lateinit var backNext: TextView
+    private lateinit var backRow: LinearLayout
+    private lateinit var chBox: LinearLayout
+    private lateinit var legendRow: LinearLayout
     private lateinit var upRow: LinearLayout
     private lateinit var nextBox: LinearLayout
     private lateinit var bannerRow: LinearLayout
@@ -308,12 +315,12 @@ class PlayerActivity : Activity(), PlayerUi {
         // holding a key only repeats while moving through the list (so holding ▲ can't zap through ten channels)
         if (event.repeatCount > 0 && !(listOpen && (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN))) return true
         when (keyCode) {
-            // next/back pick: CH+/CH- on IPTV remotes, fast-forward/rewind on Fire TV and Google TV remotes,
-            // and ▲/▼ whenever no list or expanded banner is using them (as in IPTV apps)
+            // next/back pick: CH+/CH- on IPTV remotes, fast-forward/rewind on Fire TV and Google TV remotes
             KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT -> zap(1)
             KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> zap(-1)
-            KeyEvent.KEYCODE_DPAD_UP -> when { listOpen -> moveSel(-1); expanded -> focusActions(false); else -> zap(1) }
-            KeyEvent.KEYCODE_DPAD_DOWN -> when { listOpen -> moveSel(1); expanded -> focusActions(true); else -> zap(-1) }
+            // ▲ ▼ bring the banner up, as OK does, and never change channel; if it's already up they leave it be (no flicker)
+            KeyEvent.KEYCODE_DPAD_UP -> when { listOpen -> moveSel(-1); expanded -> focusActions(false); bannerUp -> keepBanner(); else -> playing?.let { showBanner(it) } }
+            KeyEvent.KEYCODE_DPAD_DOWN -> when { listOpen -> moveSel(1); expanded -> focusActions(true); bannerUp -> keepBanner(); else -> playing?.let { showBanner(it) } }
             // ◀ ▶: along the buttons when expanded; ▶ opens the list (it slides in from the right), ◀ closes it
             KeyEvent.KEYCODE_DPAD_LEFT -> when { listOpen -> hideList(); expanded -> moveAction(-1); bannerUp -> keepBanner(); else -> playing?.let { showBanner(it) } }
             KeyEvent.KEYCODE_DPAD_RIGHT -> when { listOpen -> {}; expanded -> moveAction(1); else -> showList() }
@@ -321,7 +328,8 @@ class PlayerActivity : Activity(), PlayerUi {
             KeyEvent.KEYCODE_PROG_GREEN -> act { Engine.like() }
             KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_MENU -> if (listOpen) hideList() else showList()
             KeyEvent.KEYCODE_PROG_BLUE -> act { Engine.stop(openMyTvOnline = true) }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_GUIDE ->
+            KeyEvent.KEYCODE_GUIDE -> if (listOpen) hideList() else showList()
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO ->
                 if (listOpen) { val c = listItems.getOrNull(listSel); hideList(); if (c != null) act { Engine.close("next"); Engine.start(c) } }
                 else if (banner.alpha < 0.1f) playing?.let { showBanner(it) }
                 else if (!expanded) expandBanner()
@@ -330,7 +338,11 @@ class PlayerActivity : Activity(), PlayerUi {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> player.playWhenReady = !player.playWhenReady
             KeyEvent.KEYCODE_CAPTIONS -> toggleSubtitles()
             KeyEvent.KEYCODE_BACK -> if (listOpen) hideList() else if (expanded) collapseBanner() else if (banner.alpha > 0.1f) hideBanner() else act { Engine.stop() }
-            else -> return super.onKeyDown(keyCode, event)
+            else -> {
+                if (keyCode !in setOf(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_HOME))
+                    Engine.note("remote button not used: ${KeyEvent.keyCodeToString(keyCode)}")
+                return super.onKeyDown(keyCode, event)
+            }
         }
         return true
     }
@@ -362,13 +374,14 @@ class PlayerActivity : Activity(), PlayerUi {
     private val hideBannerLater = Runnable { hideBanner() }
 
     private fun showBanner(c: Candidate) {
+        if (listPanel.visibility == View.VISIBLE) hideList()
         if (expanded) { expanded = false; episodeDesc.visibility = View.GONE
             legendRedLabel?.text = "never"; legendOkLabel.text = "more info"; actionSel = -1; actionRow.visibility = View.GONE }
         layoutFor(false)
         title.text = c.title
         val now = T.now()
         sub.text = "${c.channel}  ·  ${T.hm(c.start)}–${T.hm(c.stop)}"
-        why.text = c.why.joinToString("   ✦   ")
+        why.text = c.why.joinToString(if (look.retro) "  ✦  " else "  ·  ")
         bar.fraction = if (c.stop > c.start) (now - c.start).toFloat() / (c.stop - c.start) else 0f
         fillNextLines(false)
         poster.visibility = View.GONE; summary.visibility = View.GONE; newTag.visibility = View.GONE
@@ -442,21 +455,25 @@ class PlayerActivity : Activity(), PlayerUi {
         val card = full && !look.retro
         (banner.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             lp.height = if (card) MATCH_PARENT else WRAP_CONTENT
-            lp.topMargin = if (card) dpi(GAP) else 0
+            lp.topMargin = if (card) dpi(EDGE) else 0
             banner.layoutParams = lp
         }
         bannerRow.layoutParams = (bannerRow.layoutParams as LinearLayout.LayoutParams).apply { height = if (card) MATCH_PARENT else WRAP_CONTENT }
+        bannerRow.gravity = if (full) Gravity.TOP else Gravity.CENTER_VERTICAL
         textCol.layoutParams = (textCol.layoutParams as LinearLayout.LayoutParams).apply { height = if (card) MATCH_PARENT else WRAP_CONTENT }
         spacer.layoutParams = (spacer.layoutParams as LinearLayout.LayoutParams).apply { weight = if (card) 1f else 0f }
         poster.layoutParams = (poster.layoutParams as LinearLayout.LayoutParams).apply {
             width = dpi(if (full) 118f else 80f); height = dpi(if (full) 174f else 118f); marginEnd = dpi(if (full) 26f else 20f) }
-        nextBox.orientation = if (full) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        upRow.layoutParams = (upRow.layoutParams as LinearLayout.LayoutParams).apply {
-            width = if (full) MATCH_PARENT else 0; weight = if (full) 0f else 1f }
-        chRow.layoutParams = (chRow.layoutParams as LinearLayout.LayoutParams).apply {
-            width = if (full) MATCH_PARENT else 0; weight = if (full) 0f else 1f
-            marginStart = if (full) 0 else dpi(20f); topMargin = if (full) dpi(6f) else 0 }
-        upNext.maxLines = if (full) 3 else 1; chNext.maxLines = if (full) 3 else 1
+        for (box in listOf(nextBox, chBox)) box.orientation = if (full) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        fun pair(first: View, second: View) {
+            first.layoutParams = (first.layoutParams as LinearLayout.LayoutParams).apply { width = if (full) MATCH_PARENT else 0; weight = if (full) 0f else 1f }
+            second.layoutParams = (second.layoutParams as LinearLayout.LayoutParams).apply {
+                width = if (full) MATCH_PARENT else 0; weight = if (full) 0f else 1f
+                marginStart = if (full) 0 else dpi(20f); topMargin = if (full) dpi(6f) else 0 }
+        }
+        pair(upRow, why); pair(chRow, backRow)
+        upNext.maxLines = if (full) 3 else 1; chNext.maxLines = if (full) 3 else 1; why.maxLines = if (full) 2 else 1
+        legendRow.visibility = if (full) View.GONE else View.VISIBLE        // expanded: the buttons do it all
         summary.maxLines = if (full) (if (look.retro) 14 else 8) else 1
         episodeDesc.maxLines = 4
         banner.requestLayout()
@@ -473,7 +490,7 @@ class PlayerActivity : Activity(), PlayerUi {
     private fun fitBanner() {
         val screenH = overlay.height.takeIf { it > 0 } ?: return
         val w = banner.width.takeIf { it > 0 } ?: (overlay.width - 2 * dpi(GAP))
-        val maxH = if (expanded) screenH - 2 * dpi(GAP) else (screenH * 0.4f).toInt() - dpi(GAP)
+        val maxH = if (expanded) screenH - 2 * dpi(EDGE) else (screenH * 0.4f).toInt() - dpi(EDGE)
         val ws = View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY)
         val hs = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         fun tooTall(): Boolean { banner.measure(ws, hs); return banner.measuredHeight > maxH }
@@ -481,6 +498,7 @@ class PlayerActivity : Activity(), PlayerUi {
         while (summary.visibility == View.VISIBLE && summary.maxLines > 1 && tooTall()) summary.maxLines = summary.maxLines - 1
         while (episodeDesc.visibility == View.VISIBLE && episodeDesc.maxLines > 1 && tooTall()) episodeDesc.maxLines = episodeDesc.maxLines - 1
         if (episodeDesc.visibility == View.VISIBLE && tooTall()) episodeDesc.visibility = View.GONE
+        while (why.maxLines > 1 && tooTall()) why.maxLines = why.maxLines - 1
         while (upNext.maxLines > 1 && tooTall()) { upNext.maxLines = upNext.maxLines - 1; chNext.maxLines = chNext.maxLines - 1 }
         if (summary.visibility == View.VISIBLE && tooTall()) summary.visibility = View.GONE
         banner.requestLayout()
@@ -509,7 +527,11 @@ class PlayerActivity : Activity(), PlayerUi {
         act { if (d > 0) Engine.skip() else Engine.back() }
     }
 
-    private fun keepBanner() { main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, if (expanded) 30_000 else 7000) }
+    /** Keeps the banner up a while longer; caught while fading out, it comes back smoothly rather than jumping. */
+    private fun keepBanner() {
+        if (banner.alpha < 0.99f) { banner.animate().cancel(); banner.animate().alpha(1f).translationY(0f).setDuration(200).start() }
+        main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, if (expanded) 30_000 else 7000)
+    }
 
     private fun renderActions() {
         for (i in 0 until actionRow.childCount) (actionRow.getChildAt(i) as TextView).apply {
@@ -550,15 +572,19 @@ class PlayerActivity : Activity(), PlayerUi {
             val n = if (many) 3 else 1
             val sched = runCatching { Engine.schedule(n) }.getOrDefault(emptyList())
             val skip = runCatching { Engine.picks(n) }.getOrDefault(emptyList())
+            val back = runCatching { Engine.backPreview() }.getOrNull()
             main.post {
                 if (many != expanded) return@post
                 if (look.retro) {
                     upNext.text = sched.joinToString("\n") { fit("UP NEXT  ${T.hm(it.at)}  ${it.c.title}" + if (many) "  ·  ${shortChannel(it.c.channel)}" else "") }
                     chNext.text = skip.mapIndexed { i, c -> fit((if (i == 0) "CH+  ▸ " else "then ▸ ") + "${c.title}  ·  ${shortChannel(c.channel)}") }.joinToString("\n")
+                    backNext.text = back?.let { fit("CH−  ◂ ${it.first}  ·  ${shortChannel(it.second)}") } ?: ""
                 } else {
                     upNext.text = sched.joinToString("\n") { fit("${T.hm(it.at)}   ${it.c.title}" + if (many) "  ·  ${shortChannel(it.c.channel)}" else "", 64) }
                     chNext.text = skip.joinToString("\n") { fit("${it.title}  ·  ${shortChannel(it.channel)}", 64) }
+                    backNext.text = back?.let { fit("${it.first}  ·  ${shortChannel(it.second)}", 64) } ?: ""
                 }
+                backRow.visibility = if (back == null) View.INVISIBLE else View.VISIBLE
                 chRow.visibility = if (skip.isEmpty()) View.INVISIBLE else View.VISIBLE
                 fitBannerSoon()
             }
@@ -590,8 +616,17 @@ class PlayerActivity : Activity(), PlayerUi {
             val items = Engine.picks(7)
             main.post {
                 listItems = items; listSel = 0; renderList()
-                listPanel.visibility = View.VISIBLE; listPanel.translationX = dp(60f); listPanel.alpha = 0f
-                listPanel.animate().translationX(0f).alpha(1f).setDuration(300).start()
+                val slideIn = {
+                    listPanel.visibility = View.VISIBLE; listPanel.translationX = dp(60f); listPanel.alpha = 0f
+                    listPanel.animate().translationX(0f).alpha(1f).setDuration(300).start()
+                }
+                // the banner closes first, so the list never opens behind it
+                if (banner.alpha > 0.05f) {
+                    if (expanded) collapseBanner()
+                    main.removeCallbacks(hideBannerLater)
+                    banner.animate().cancel()
+                    banner.animate().alpha(0f).translationY(dp(30f)).setDuration(200).withEndAction { slideIn() }.start()
+                } else slideIn()
             }
         }
     }
@@ -624,7 +659,7 @@ class PlayerActivity : Activity(), PlayerUi {
     // ---------- layout ----------
 
     private val clockTick = object : Runnable {
-        override fun run() { clock.text = T.localHm(); main.postDelayed(this, 10_000) }
+        override fun run() { val t = T.localHm(); clock.text = t; listClock.text = t; main.postDelayed(this, 10_000) }
     }
 
     private fun buildUi() {
@@ -711,35 +746,45 @@ class PlayerActivity : Activity(), PlayerUi {
         episodeDesc = TextView(this).apply { textSize = 14f; setTextColor(if (retro) Color.rgb(255, 236, 200) else look.text2); visibility = View.GONE
             setLineSpacing(0f, 1.1f); ellipsize = android.text.TextUtils.TruncateAt.END }
         textCol.addView(episodeDesc, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(6f) })
-        why = TextView(this).apply { visibility = View.GONE }       // the reasons for a pick are shown in the app, not on the TV
         // expanded: pushes what follows to the bottom of the full-height card
         spacer = View(this)
         textCol.addView(spacer, LinearLayout.LayoutParams(MATCH_PARENT, 0, 0f))
         bar = SunsetBar(this, look)
         textCol.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dpi(if (retro) 6f else 4f)).apply { topMargin = dpi(8f) })
-        // "up next" and "CH+": side by side when collapsed, stacked (three of each) when expanded
+        // under the progress bar. Collapsed: "Up next:" with the reasons for this pick beside it, then "CH+:" and "CH−:" side by
+        // side. Expanded: stacked, with three each of up next and CH+.
         fun labelView(t: String) = TextView(this).apply { text = t; textSize = 14f; setTextColor(look.muted); visibility = if (retro) View.GONE else View.VISIBLE }
-        upNext = TextView(this).apply { textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            if (retro) { setTextColor(YELLOW); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setShadowLayer(10f, 0f, 0f, Color.argb(180, 255, 224, 102)) }
+        fun labelParams() = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dpi(8f) }
+        fun lineView(retroColor: Int, retroGlow: Int) = TextView(this).apply { textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            if (retro) { setTextColor(retroColor); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setShadowLayer(10f, 0f, 0f, retroGlow) }
             else { setTextColor(look.text); setLineSpacing(0f, 1.1f) } }
+        upNext = lineView(YELLOW, Color.argb(180, 255, 224, 102))
         upRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
-            addView(labelView("Up next"), LinearLayout.LayoutParams(dpi(70f), WRAP_CONTENT)); addView(upNext, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
-        chNext = TextView(this).apply { textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            if (retro) { setTextColor(PINK); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setShadowLayer(10f, 0f, 0f, Color.argb(170, 255, 43, 214)) }
-            else { setTextColor(look.text); setLineSpacing(0f, 1.1f) } }
-        chRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
-            addView(labelView("CH+"), LinearLayout.LayoutParams(dpi(70f), WRAP_CONTENT)); addView(chNext, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
+            addView(labelView("Up next:"), labelParams()); addView(upNext, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
+        why = TextView(this).apply { textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(if (retro) Color.rgb(255, 211, 244) else look.muted) }
         nextBox = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         nextBox.addView(upRow, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        nextBox.addView(chRow, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dpi(20f) })
+        nextBox.addView(why, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dpi(20f) })
         textCol.addView(nextBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(8f) })
+        chNext = lineView(PINK, Color.argb(170, 255, 43, 214))
+        chRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.INVISIBLE
+            addView(labelView("CH+:"), labelParams()); addView(chNext, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
+        backNext = lineView(PINK, Color.argb(170, 255, 43, 214))
+        backRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.INVISIBLE
+            addView(labelView("CH−:"), labelParams()); addView(backNext, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
+        chBox = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        chBox.addView(chRow, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        chBox.addView(backRow, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dpi(20f) })
+        textCol.addView(chBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
         actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
         for ((label, _) in actions) actionRow.addView(TextView(this).apply { text = label; textSize = 14f; typeface = MEDIUM
             setPadding(dpi(14f), dpi(7f), dpi(14f), dpi(7f)) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dpi(10f) })
         textCol.addView(actionRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
-        textCol.addView(buildLegend(), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(8f) })
+        legendRow = buildLegend()
+        textCol.addView(legendRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(8f) })
         overlay.addView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
-            if (!retro) { leftMargin = gap; rightMargin = gap; bottomMargin = gap } })
+            if (!retro) { leftMargin = gap; rightMargin = gap; bottomMargin = dpi(EDGE) } })
         expanded = false; actionSel = -1
 
         // "switching" sign
@@ -758,17 +803,30 @@ class PlayerActivity : Activity(), PlayerUi {
         listPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
             setPadding(dpi(22f), dpi(22f), dpi(22f), dpi(22f))
-            background = GradientDrawable().apply { setColor(look.panel); cornerRadius = dp(if (retro) 20f else 18f); setStroke(dpi(if (retro) 1.5f else 1f), look.panelStroke) }
+            // the same see-through fade as the banner: as solid as before at the bottom, half that at the top
+            background = if (retro) GradientDrawable().apply { setColor(look.panel); cornerRadius = dp(20f); setStroke(dpi(1.5f), look.panelStroke) }
+                else GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(look.panel,
+                    Color.argb(Color.alpha(look.panel) / 2, Color.red(look.panel), Color.green(look.panel), Color.blue(look.panel)))).apply {
+                    cornerRadius = dp(18f); setStroke(dpi(1f), look.panelStroke) }
         }
-        listPanel.addView(TextView(this).apply {
+        // heading with the time in the top right, as on the banner
+        val listHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        listHead.addView(TextView(this).apply {
             if (retro) { text = "ALSO ON NOW  ·  SKIP ORDER"; textSize = 13f; letterSpacing = 0.2f; setTextColor(CYAN); typeface = Typeface.DEFAULT_BOLD; setShadowLayer(10f, 0f, 0f, CYAN) }
-            else { text = "Also on now"; textSize = 19f; setTextColor(look.text); typeface = MEDIUM } })
+            else { text = "Also on now"; textSize = 19f; setTextColor(look.text); typeface = MEDIUM } }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        listClock = TextView(this).apply {
+            if (retro) { typeface = Typeface.MONOSPACE; textSize = 18f; setTextColor(CYAN); setShadowLayer(12f, 0f, 0f, CYAN) }
+            else { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); textSize = 20f; setTextColor(look.muted) }
+            text = T.localHm() }
+        listHead.addView(listClock)
+        listPanel.addView(listHead)
         listPanel.addView(TextView(this).apply {
             text = if (retro) "▲▼ choose   ·   OK watch   ·   ◀ close" else "In skip order   ·   ▲▼ choose   ·   OK watch   ·   ◀ close"
             textSize = 12f; setTextColor(look.muted); setPadding(0, dpi(4f), 0, dpi(10f)) })
         listRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         listPanel.addView(listRows)
-        overlay.addView(listPanel, FrameLayout.LayoutParams(dpi(470f), WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dpi(40f) })
+        overlay.addView(listPanel, FrameLayout.LayoutParams(dpi(470f), MATCH_PARENT, Gravity.END).apply {
+            topMargin = dpi(EDGE); bottomMargin = dpi(EDGE); marginEnd = dpi(EDGE) })
 
         // toast at the top
         toast = TextView(this).apply {

@@ -297,6 +297,16 @@ object Engine {
     }
 
     /** Back to the last *different* programme. */
+    /** What CH− (back) would switch to, without switching: (title, channel), or null if there's nothing to go back to. */
+    fun backPreview(): Pair<String, String>? {
+        val cur = current()
+        db.readableDatabase.rawQuery("SELECT title, title_key, channel FROM history WHERE ended IS NOT NULL " +
+            "AND outcome IN ('next','watched','stopped') AND started>? ORDER BY id DESC", arrayOf((T.now() - RECENT).toString())).use { c ->
+            while (c.moveToNext()) if (cur == null || (c.getString(1) ?: "") != cur.titleKey) return (c.getString(0) ?: "") to (c.getString(2) ?: "")
+        }
+        return null
+    }
+
     @Synchronized fun back(): JSONObject {
         val cur = current(); val now = T.now()
         data class H(val id: Long, val streamId: Long, val title: String, val tk: String, val genre: String, val channel: String, val reason: String)

@@ -94,18 +94,20 @@ for your sports; details for titles nobody else knows; schedules for Lithuanian 
 
 | Button | What it does |
 |---|---|
-| CH+ / CH−, ⏩ / ⏪, or ▲ / ▼ | next pick / back to the previous one (▲ ▼ do this whenever no list or expanded banner is open, as in IPTV apps) |
-| OK or Info | show the banner (what plays next and what CH+ would switch to); press again for the expanded view with the full details and the next three of each |
-| ▶, Yellow or ☰ (menu) | the skip-order list (▲▼ choose, OK watch, ◀ or Back close) |
-| In the expanded view | ▼ onto the buttons, ◀ ▶ along them (Like, Never again, Wrong show?, Stop), OK presses one, ▲ back off them, Back closes |
+| CH+ / CH− (or ⏩ / ⏪) | next pick / back to the previous one |
+| ▲ / ▼ | show the banner, like OK (if it's already up, nothing changes) |
+| OK or Info | show the banner: up next and the reasons for this pick, then what CH+ and CH− would switch to; press again for the expanded view with the full details, three each of up next and CH+, and the buttons |
+| ▶, Yellow, ☰ (menu) or Guide | the skip-order list (▲▼ choose, OK watch, ◀ or Back close); the banner closes first, so the list never opens behind it. (Some boxes, the Formuler included, keep the Guide button for themselves.) |
+| In the expanded view | ▼ onto the buttons, ◀ ▶ along them (Like, Never again, Wrong show?, Stop), OK presses one, ▲ back off them, Back closes (no key hints here: the buttons do it all) |
 | Red | never show this again (while the banner is expanded: this channel's guide is wrong) |
 | Green | like |
 | Blue | stop and go back to the IPTV app |
 | Subtitles / CC (if the remote has one) | subtitles on or off |
 
-The banner sits in the bottom 40% of the screen with a gap of picture left, right and below; the expanded view keeps the
-same gap on all four sides and trims long descriptions to fit. Holding a key only repeats in the list, so holding ▲ can't
-zap through ten channels. The key hints on the banner follow the remote: CH+/CH− and the colour dots on remotes that have them, ⏩/⏪ and ☰
+The banner sits low, about 1 cm above the bottom of the screen, inside the bottom 40%, with wider gaps at the sides; the
+expanded view has the same small gap above and below, the artwork at the top, and trims long descriptions to fit. The
+list has that same small gap above, below and to the right, and a clock in its top corner. Remote buttons the app doesn't
+use are noted in the log (`/api/log`), to help map unusual remotes. Holding a key only repeats in the list. The key hints on the banner follow the remote: CH+/CH− and the colour dots on remotes that have them, ⏩/⏪ and ☰
 otherwise. If there's nothing else worth switching to, Next stays on the current programme.
 
 **Soundtracks:** where a channel carries more than one, the player picks English (Lithuanian on Lithuanian channels). It
