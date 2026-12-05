@@ -33,7 +33,7 @@ object Prefs {
                 o.removeIgnoringCase(value)
                 if (add) o.put(value, "★ top favourite")
             }
-            "sports_teams" -> {
+            "sports_teams" -> {                     // "Sports" in the app: sports and teams you follow
                 val o = p.optJSONObject(field) ?: JSONObject().also { p.put(field, it) }
                 o.removeIgnoringCase(value)
                 if (add) o.put(value, JSONArray(listOf(value.lowercase())))

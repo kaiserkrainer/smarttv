@@ -17,3 +17,7 @@ android/build/
 android/app/build/
 android/remote/build/
 *.apk
+
+# Windows app build output
+windows/dist/
+*.exe

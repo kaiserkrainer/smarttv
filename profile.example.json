@@ -18,7 +18,8 @@
   "movies": {"min_quality": 4},
   "seasons": {"christmas": ["12-01", "12-27"]},
   "sports_teams": {
-    "Your Team": ["your team", "your team fc"]
+    "Your Team": ["your team", "your team fc"],
+    "Snooker": ["snooker"]
   },
   "sports": ["premier league"],
   "region_weight": {"UK": 1.0, "LT": 0.8, "IR": 0.6, "US": 0.6, "AU": 0.5, "EN": 0.5, "CA": 0.4, "NZ": 0.4},

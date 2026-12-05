@@ -91,8 +91,8 @@ object AiJobs {
             "1. Premieres and first-run episodes worth knowing about: new series, returning series, finales, big one-off dramas or documentaries. Not repeats.\n" +
             "2. National favourites airing this week: the shows a lot of the UK or Lithuania will be talking about (for example I'm a Celebrity, " +
             "Strictly Come Dancing, The Great British Bake Off, Gogglebox, The Block, big Lithuanian entertainment shows).\n" +
-            "3. Every live match and highlights programme this week involving: ${teams.joinToString(", ").ifEmpty { "none" }}. Give the UK broadcaster and the kick-off or programme time.\n" +
-            "Good sources include Radio Times, TV Times / What's on TV, The Guardian's TV guide, Digital Spy, the clubs' and leagues' fixture pages, " +
+            "3. Every live match, event and highlights programme this week for these sports and teams: ${teams.joinToString(", ").ifEmpty { "none" }}. Give the UK broadcaster and the start time.\n" +
+            "Good sources include Radio Times, TV Times / What's on TV, The Guardian's TV guide, Digital Spy, the clubs', leagues' and sports' fixture pages, " +
             "tv3.lt and lrt.lt. Search the web to find the current pages.\n" +
             "The household's favourites, for context: ${prof.strList("favourite_titles").joinToString(", ")}; " +
             "top priority: ${prof.optJSONObject("priority_titles")?.keys()?.asSequence()?.joinToString(", ") ?: ""}.\n" +

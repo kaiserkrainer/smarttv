@@ -11,6 +11,7 @@ Built for a Formuler Z11 Pro MAX (Android 11 TV box) with an Xtream Codes IPTV s
 |---|---|
 | `android/app` | **The app that runs on the TV box.** Plays the picks full screen (Google Media3), shows an 80s-chrome banner with what's on, why it was picked and what's next, handles the remote, refreshes the guide, looks up show details and artwork, runs the optional AI jobs, and serves the tablet/phone app. |
 | `android/remote` | **The phone app**: a tiny Android app that finds the box on the home Wi-Fi and shows its app full screen. |
+| `windows` | **The Windows app** (`Smart Channel.exe`) for a Windows tablet or PC: finds the box on the home Wi-Fi by itself, remembers it, and opens the tablet app in its own window. |
 | `web/index.html` | **The tablet/phone app**: now playing, up next, skip order, highlights, volume, subtitles, your preferences and settings. Served by the box at `http://<box-ip>:8765/`. |
 | `*.py` | The first prototype, which ran on a PC and drove the box over adb/VLC. Kept for reference and testing; the box app replaces it. |
 | `config.example.json` | IPTV login template → copy to `config.json`. |
@@ -19,13 +20,13 @@ Built for a Formuler Z11 Pro MAX (Android 11 TV box) with an Xtream Codes IPTV s
 ## How it picks
 
 Every programme on now gets a score. Hard rules first (never-again bans, no repeats within 3 hours, optional news filter,
-no TV shows made before a chosen year, channels whose guide you've flagged as wrong), then points: your team playing,
+no TV shows made before a chosen year, channels whose guide you've flagged as wrong), then points: a sport or team you follow,
 priority titles, this week's AI-found highlights, favourites, likes, liked genres, Christmas titles in season,
 well-regarded films, region weights, "just starting" and "new episode" bonuses; minus points for skips, kids' shows outside
 kids' hours, and so on. Skipping within 15 minutes counts as a skip; watching longer counts as watched.
 
 **Your preferences** can be edited from the app: the "Your preferences" panel on a tablet, or the top of **Settings** on a
-phone. Add or remove top-priority shows, teams (e.g. "Arsenal"), favourite shows, things you like or don't, and kids'
+phone. Add or remove top-priority shows, sports you follow (a sport or a team: "snooker", "darts", "Arsenal"), favourite shows, things you like or don't, and kids'
 shows. Changes are saved on the box and the picks update within a second or two.
 
 The ranked list is kept ready in the background (re-ranked every 30 s and after every change), so Next / Back / taps
@@ -39,8 +40,8 @@ Coast feed) are ignored.
 [TMDB](https://www.themoviedb.org/) for films and anything TVmaze doesn't know (your key). Programmes of 85 minutes or more
 are looked up as films first.
 
-**Optional AI** (your Anthropic API key): a weekly scan of TV magazines for premieres, national favourites and your team's
-matches; details for titles nobody else knows; schedules for Lithuanian channels with no guide.
+**Optional AI** (your Anthropic API key): a weekly scan of TV magazines for premieres, national favourites and what's on
+for your sports; details for titles nobody else knows; schedules for Lithuanian channels with no guide.
 
 ## On the TV
 
@@ -76,7 +77,13 @@ feeds don't). When it's on, subtitles appear as soon as you land on a channel th
    adb shell run-as tv.smartchannel cp /data/local/tmp/remote.apk files/remote.apk
    ```
    Then on an Android phone on the same Wi-Fi, open `http://<box-ip>:8765/remote.apk` and install it.
-5. Open `http://<box-ip>:8765/` on a tablet or PC. In **Settings** you can add:
+5. On a Windows tablet or PC, build the Windows app (uses the C# compiler that comes with Windows, nothing to install):
+   ```
+   powershell -ExecutionPolicy Bypass -File windows\build.ps1
+   ```
+   and run `windows\dist\Smart Channel.exe` (a single file; copy it anywhere). It needs Microsoft Edge, which Windows
+   already has. If it can't find the box it asks for the address.
+6. Or open `http://<box-ip>:8765/` in any browser on a tablet or PC. In **Settings** you can add:
    - a **TMDB** key (film posters and ratings): https://www.themoviedb.org/settings/api
    - an **Anthropic API** key and pick the model (Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5):
      https://platform.claude.com/settings/keys

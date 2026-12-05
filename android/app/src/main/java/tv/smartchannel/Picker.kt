@@ -72,7 +72,7 @@ object Picker {
         return true
     }
 
-    /** One prepared pattern per team (built once per ranking, not once per channel). */
+    /** One prepared pattern per sport or team you follow (built once per ranking, not once per channel). */
     private fun teamPatterns(teams: Map<String, List<String>>): List<Pair<String, Regex>> = teams.map { (team, aliases) ->
         team to Regex("\\b(" + (listOf(team) + aliases).joinToString("|") { Regex.escape(it.lowercase()) } + ")\\b") }
 
@@ -133,10 +133,12 @@ object Picker {
             val text = listOf(title, descr, genre, orig, category, name).joinToString(" ").lowercase()
             val ti = info[tk] ?: (if (otk.isNotEmpty()) info[otk] else null)
             val tiGenres = ti?.genres ?: emptySet()
-            val team = teamHit(text, teamPats)
+            val team = teamHit(text, teamPats)     // a sport or team you follow ("Arsenal", "snooker", "darts")
             if (team.isNotEmpty() && "team:${team.lowercase()}" in excludeTitles) return null
             if (bucket == "foreign_sport" && team.isEmpty() && sportsW.none { it in text }) return null
-            if (avoidNews && team.isEmpty() && (NEWS_TITLE.hit(title) || NEWS_CHANNEL.hit(name) || ti?.kind == "news" || "news/current affairs" in tiGenres)) return null
+            // only a sport named in the title gets past the news filter: sports-news descriptions mention every sport going
+            val teamInTitle = team.isNotEmpty() && teamHit("$title $orig".lowercase(), teamPats).isNotEmpty()
+            if (avoidNews && !teamInTitle && (NEWS_TITLE.hit(title) || NEWS_CHANNEL.hit(name) || ti?.kind == "news" || "news/current affairs" in tiGenres)) return null
             val isMovie = ti?.kind == "movie" || (ti == null && MOVIE_CHANNEL.hit("$name $category"))
             val year = ti?.year ?: 0
             if (minYear > 0 && !isMovie && year > 0 && year < minYear) return null
@@ -217,7 +219,7 @@ object Picker {
             add(res, v[2] as String, v[4] as String, v[3] as String, v[8] as String, v[7] as Long, gk, st, sp)
         }
 
-        // 2. match/PPV slots naming one of your teams
+        // 2. match/PPV/event slots naming one of your sports or teams
         if (teams.isNotEmpty() && !future) {
             val aliases = teams.flatMap { (t, a) -> listOf(t) + a }.map { it.lowercase() }
             val where = aliases.joinToString(" OR ") { "lower(name) LIKE ? OR lower(category) LIKE ?" }
