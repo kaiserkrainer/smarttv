@@ -109,7 +109,7 @@ object Net {
     }
 }
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 4) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 5) {
     override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
     override fun onCreate(db: SQLiteDatabase) {
         listOf(
@@ -129,7 +129,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 4) {
             """CREATE TABLE title_info (title_key TEXT PRIMARY KEY, title TEXT, kind TEXT, first_year INTEGER, genres TEXT,
                christmas INTEGER, quality INTEGER, updated INTEGER)""",
         ).forEach { db.execSQL(it) }
-        onUpgrade(db, 1, 4)
+        onUpgrade(db, 1, 5)
     }
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
         if (o < 2) db.execSQL("""CREATE TABLE IF NOT EXISTS show_info (title_key TEXT PRIMARY KEY, found INTEGER, fetched INTEGER,
@@ -137,6 +137,8 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 4) {
             prev_air INTEGER, next_air INTEGER, tvmaze_id INTEGER)""")
         if (o < 3) db.execSQL("CREATE TABLE IF NOT EXISTS wrong_guide (chan_key TEXT PRIMARY KEY, name TEXT, guide_key TEXT, created INTEGER)")
         if (o < 4) { db.execSQL("ALTER TABLE channels ADD COLUMN name_key TEXT"); db.execSQL("CREATE INDEX IF NOT EXISTS ix_channels_bucket ON channels(bucket)") }
+        // the soundtrack languages each channel carries, noted when it plays (e.g. "cs,en" on a Czech sports channel)
+        if (o < 5) db.execSQL("CREATE TABLE IF NOT EXISTS channel_audio (stream_id INTEGER PRIMARY KEY, langs TEXT, seen INTEGER)")
     }
 
     fun meta(k: String): String? = readableDatabase.rawQuery("SELECT v FROM meta WHERE k=?", arrayOf(k)).use {

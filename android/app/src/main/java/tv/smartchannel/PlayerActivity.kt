@@ -85,6 +85,7 @@ class PlayerActivity : Activity(), PlayerUi {
     private lateinit var why: TextView
     private lateinit var bar: SunsetBar
     private lateinit var upNext: TextView
+    private lateinit var chNext: TextView
     private lateinit var poster: android.widget.ImageView
     private lateinit var summary: TextView
     private lateinit var newTag: TextView
@@ -126,7 +127,7 @@ class PlayerActivity : Activity(), PlayerUi {
         // Subtitles: remembered between channels; when on, the player picks a subtitle/caption track by itself wherever
         // the channel sends one (English preferred, unlabelled tracks accepted).
         subsOn = getSharedPreferences("player", MODE_PRIVATE).getBoolean("subtitles", false)
-        applySubtitles()
+        applyTrackPrefs()
         findViewById<PlayerView>(VIDEO_ID).subtitleView?.apply {
             setUserDefaultStyle(); setUserDefaultTextSize()
             setBottomPaddingFraction(0.08f)
@@ -144,6 +145,12 @@ class PlayerActivity : Activity(), PlayerUi {
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 subsAvailable = tracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT }
+                // note the soundtrack languages this channel carries (and which one is playing)
+                val audio = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
+                val langs = audio.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).language ?: "und" } }
+                val chosen = audio.firstNotNullOfOrNull { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).language ?: "und" } }
+                val c = playing
+                if (c != null && langs.isNotEmpty()) thread { Engine.rememberAudio(c.streamId, c.channel, langs, chosen) }
             }
             override fun onPlayerError(error: PlaybackException) {
                 clearTimeout(); thread { Engine.onPlaybackFailed() }
@@ -179,6 +186,9 @@ class PlayerActivity : Activity(), PlayerUi {
 
     override fun play(url: String, c: Candidate) = main.post {
         playing = c
+        // where a channel carries several soundtracks: English, or Lithuanian on Lithuanian channels
+        audioLangs = if (Names.prefix(c.channel) == "LT") arrayOf("lt", "lit") else arrayOf("en", "eng")
+        applyTrackPrefs()
         switching.visibility = View.VISIBLE
         player.setMediaItem(MediaItem.fromUri(url)); player.prepare(); player.playWhenReady = true
         clearTimeout()
@@ -189,18 +199,22 @@ class PlayerActivity : Activity(), PlayerUi {
     override fun stopPlayback() = main.post { player.stop(); playing = null; hideBanner(); finish() }.let { }
     override fun isPlaying(): Boolean = playing != null
 
-    private fun applySubtitles() {
+    private var audioLangs = arrayOf("en", "eng")
+
+    /** Subtitles on or off, and which soundtrack to prefer when a channel carries more than one. */
+    private fun applyTrackPrefs() {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, !subsOn)
             .setPreferredTextLanguages("en", "eng")
             .setSelectUndeterminedTextLanguage(true)
+            .setPreferredAudioLanguages(*audioLangs)
             .build()
     }
 
     override fun toggleSubtitles(): Boolean {
         subsOn = !subsOn
         getSharedPreferences("player", MODE_PRIVATE).edit().putBoolean("subtitles", subsOn).apply()
-        main.post { applySubtitles(); showToast(if (subsOn) "Subtitles on" else "Subtitles off") }
+        main.post { applyTrackPrefs(); showToast(if (subsOn) "Subtitles on" else "Subtitles off") }
         return subsOn
     }
 
@@ -275,10 +289,7 @@ class PlayerActivity : Activity(), PlayerUi {
         sub.text = "${c.channel}  ·  ${T.hm(c.start)}–${T.hm(c.stop)}"
         why.text = c.why.joinToString("   ✦   ")
         bar.fraction = if (c.stop > c.start) (now - c.start).toFloat() / (c.stop - c.start) else 0f
-        thread {
-            val next = runCatching { Engine.schedule(1).firstOrNull() }.getOrNull()
-            main.post { upNext.text = if (next != null) "UP NEXT  ${T.hm(next.at)}  ${next.c.title}" else "" }
-        }
+        fillNextLines(false)
         poster.visibility = View.GONE; summary.visibility = View.GONE; newTag.visibility = View.GONE
         thread { loadArt(c, 0) }
         banner.animate().cancel()
@@ -342,10 +353,7 @@ class PlayerActivity : Activity(), PlayerUi {
         if (ep.isNotEmpty() && !summary.text.contains(ep.take(40))) { episodeDesc.text = "This episode: $ep"; episodeDesc.visibility = View.VISIBLE }
         if (summary.text.isNullOrBlank() && ep.isEmpty()) { summary.text = "No description in the guide for this one."; summary.visibility = View.VISIBLE }
         legendRedLabel.text = "wrong show?"; legendOkLabel.text = "less"
-        thread {
-            val next = runCatching { Engine.schedule(3) }.getOrDefault(emptyList())
-            main.post { if (expanded && next.isNotEmpty()) upNext.text = next.joinToString("\n") { "UP NEXT  ${T.hm(it.at)}  ${it.c.title}  ·  ${it.c.channel.substringAfter("| ")}" } }
-        }
+        fillNextLines(true)
         main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 30_000)
     }
 
@@ -353,10 +361,31 @@ class PlayerActivity : Activity(), PlayerUi {
         expanded = false
         summary.maxLines = 2; why.maxLines = 1; episodeDesc.visibility = View.GONE
         legendRedLabel.text = "never"; legendOkLabel.text = "more info"
-        playing?.let { c -> thread { val n = runCatching { Engine.schedule(1).firstOrNull() }.getOrNull()
-            main.post { upNext.text = if (n != null) "UP NEXT  ${T.hm(n.at)}  ${n.c.title}" else "" } } }
+        if (playing != null) fillNextLines(false)
         main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 7000)
     }
+
+    /** "UP NEXT" (what plays when this ends) and "CH+" (what skipping would play right now); three of each when expanded. */
+    private fun fillNextLines(many: Boolean) {
+        thread {
+            val n = if (many) 3 else 1
+            val sched = runCatching { Engine.schedule(n) }.getOrDefault(emptyList())
+            val skip = runCatching { Engine.picks(n) }.getOrDefault(emptyList())
+            main.post {
+                if (many != expanded) return@post
+                upNext.text = sched.joinToString("\n") { fit("UP NEXT  ${T.hm(it.at)}  ${it.c.title}" + if (many) "  ·  ${shortChannel(it.c.channel)}" else "") }
+                chNext.text = skip.mapIndexed { i, c -> fit((if (i == 0) "CH+  ▸ " else "then ▸ ") + "${c.title}  ·  ${shortChannel(c.channel)}") }.joinToString("\n")
+                chNext.visibility = if (skip.isEmpty()) View.GONE else View.VISIBLE
+            }
+        }
+    }
+
+    /** "UK| BBC ONE NORTHERN IRELAND FHD" → "BBC ONE NORTHERN IRELAND" (no region, no picture-quality tag). */
+    private fun shortChannel(ch: String) = ch.substringAfter("| ")
+        .replace(Regex("\\s+(FHD|UHD|HD|SD|HEVC|4K|RAW|HQ)(\\s.*)?$", RegexOption.IGNORE_CASE), "").trim()
+
+    /** Keeps a line of the banner on one line. */
+    private fun fit(s: String, n: Int = 70) = if (s.length <= n) s else s.take(n - 1).trimEnd() + "…"
 
     private fun hideBanner() {
         if (expanded) collapseBanner()
@@ -461,6 +490,9 @@ class PlayerActivity : Activity(), PlayerUi {
         upNext = TextView(this).apply { textSize = 16f; setTextColor(YELLOW); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setShadowLayer(10f, 0f, 0f, Color.argb(180, 255, 224, 102)) }
         textCol.addView(upNext, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
+        chNext = TextView(this).apply { textSize = 16f; setTextColor(PINK); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setShadowLayer(10f, 0f, 0f, Color.argb(170, 255, 43, 214)); visibility = View.GONE }
+        textCol.addView(chNext, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
         textCol.addView(buildLegend(), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
         root.addView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
 

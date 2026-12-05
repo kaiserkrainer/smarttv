@@ -48,12 +48,16 @@ for your sports; details for titles nobody else knows; schedules for Lithuanian 
 | Button | What it does |
 |---|---|
 | CH+ / CH− | next pick / back to the previous one |
-| OK or Info | show the banner; press again for the full episode details and the next three picks |
+| OK or Info | show the banner (with what plays next and what CH+ would switch to); press again for the full episode details and the next three of each |
 | Red | never show this again (while the banner is expanded: this channel's guide is wrong) |
 | Green | like |
 | Yellow or ▶ | the skip-order list (▲▼ choose, OK watch) |
 | Blue | stop and go back to the IPTV app |
 | Subtitles / CC (if the remote has one) | subtitles on or off |
+
+**Soundtracks:** where a channel carries more than one, the player picks English (Lithuanian on Lithuanian channels). It
+notes which soundtracks each channel has, and a foreign sports channel heard carrying English commentary is no longer
+marked down as "foreign commentary".
 
 **Subtitles** can also be switched with the **CC** button next to the volume in the app. The setting is remembered, but
 it only shows anything on channels that actually send subtitles or closed captions (many UK channels do; plenty of IPTV

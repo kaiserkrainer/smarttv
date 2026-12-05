@@ -167,6 +167,18 @@ object Engine {
 
     fun findPick(key: String): Candidate? = picks(40).firstOrNull { it.guideKey == key }
 
+    /** Remembers which soundtrack languages a channel carries, so foreign sports feeds that also have English
+     *  commentary stop being marked down as "foreign commentary". */
+    fun rememberAudio(streamId: Long, channel: String, langs: List<String>, chosen: String?) {
+        val norm = langs.map { it.lowercase() }.distinct()
+        if (norm.isEmpty()) return
+        runCatching {
+            db.writableDatabase.execSQL("INSERT OR REPLACE INTO channel_audio (stream_id, langs, seen) VALUES (?, ?, ?)",
+                arrayOf<Any>(streamId, norm.joinToString(","), T.now()))
+        }
+        if (norm.size > 1) note("soundtracks on $channel: ${norm.joinToString(", ")}; playing ${chosen ?: "the default"}")
+    }
+
     private fun chosenWhy(text: String): List<String> {
         val teams = Files.profile().optJSONObject("sports_teams")?.keys()?.asSequence()?.toList() ?: emptyList()
         return teams.filter { it.lowercase() in text.lowercase() }.map { "$it!" } + "you chose it"

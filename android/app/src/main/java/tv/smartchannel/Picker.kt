@@ -106,6 +106,11 @@ object Picker {
 
         val r = db.readableDatabase
         val bans = db.keys("SELECT title_key FROM bans")
+        // channels the player has heard carrying an English soundtrack (foreign sports feeds often have one)
+        val englishAudio = HashSet<Long>()
+        r.rawQuery("SELECT stream_id FROM channel_audio WHERE ',' || langs || ',' LIKE '%,en,%' OR ',' || langs || ',' LIKE '%,eng,%'", null).use {
+            while (it.moveToNext()) englishAudio += it.getLong(0)
+        }
         val liked = db.keys("SELECT title_key FROM likes")
         val rejected = mutableMapOf<String, Int>()
         r.rawQuery("SELECT title_key, COUNT(*) FROM history WHERE outcome='next' AND started>? GROUP BY title_key", arrayOf((now - 7 * 86400).toString())).use {
@@ -128,7 +133,7 @@ object Picker {
         }
 
         fun scoreItem(title: String, descr: String, genre: String, orig: String, category: String, name: String, bucket: String,
-                      source: String, start: Long?, stop: Long?, extraWhy: List<String> = emptyList()): Res? {
+                      source: String, start: Long?, stop: Long?, extraWhy: List<String> = emptyList(), streamId: Long = 0L): Res? {
             val tk = Names.titleKey(title); val otk = Names.titleKey(orig)
             val text = listOf(title, descr, genre, orig, category, name).joinToString(" ").lowercase()
             val ti = info[tk] ?: (if (otk.isNotEmpty()) info[otk] else null)
@@ -151,7 +156,9 @@ object Picker {
                 score += 15; why += "$team!"
                 if (LIVE.hit(text)) { score += 3; why += "live" }
             } else if (sportsW.any { it in text }) { score += 3; why += "your sport" }
-            if (bucket == "foreign_sport") { score -= 3; why += "foreign commentary" }
+            if (bucket == "foreign_sport") {
+                if (streamId in englishAudio) why += "English commentary" else { score -= 3; why += "foreign commentary" }
+            }
             prio.entries.firstOrNull { contains(tk, it.key) || (otk.isNotEmpty() && contains(otk, it.key)) }?.let { score += 12; why += it.value }
             priorities.firstOrNull { contains(tk, it.tk) || contains(it.tk, tk) || (otk.isNotEmpty() && contains(otk, it.tk)) }?.let {
                 score += when (it.kind) { "sport" -> 8.0; "national_favourite" -> 5.0; "premiere", "first_run" -> 4.0; else -> 3.0 }
@@ -215,7 +222,7 @@ object Picker {
         for ((gk, v) in best) {
             val st = v[0] as Long; val sp = v[1] as Long
             val res = scoreItem(v[2] as String, v[3] as String, v[4] as String, v[5] as String, v[9] as String, v[8] as String,
-                v[10] as String, v[6] as String, st, sp) ?: continue
+                v[10] as String, v[6] as String, st, sp, streamId = v[7] as Long) ?: continue
             add(res, v[2] as String, v[4] as String, v[3] as String, v[8] as String, v[7] as Long, gk, st, sp)
         }
 
