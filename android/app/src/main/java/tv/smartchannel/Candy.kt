@@ -30,7 +30,8 @@ val CANDY_SKY = rgb(47, 183, 255)
 val CANDY_RASPBERRY = rgb(110, 22, 84)
 /** Android's own "casual" handwriting font, in bold: the closest thing on a TV box to bubble writing. */
 val BUBBLE: Typeface = Typeface.create("casual", Typeface.BOLD)
-private val PEARL = intArrayOf(rgb(255, 207, 234), rgb(234, 212, 255), rgb(204, 242, 255), rgb(255, 243, 204), rgb(255, 219, 240))
+// the pearl's colours, ending where they start so the drifting pattern repeats without a seam
+private val PEARL = intArrayOf(rgb(255, 207, 234), rgb(234, 212, 255), rgb(204, 242, 255), rgb(255, 243, 204), rgb(255, 207, 234))
 private val SPRINKLES = intArrayOf(CANDY_PINK, rgb(110, 205, 255), rgb(255, 205, 50), rgb(120, 225, 175), rgb(185, 130, 255), Color.WHITE)
 
 /**
@@ -52,7 +53,7 @@ class PearlDrawable(private val dp: Float, private val radiusDp: Float, private 
     private var phase = 0f
     private var lastFrame = 0L
     private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 9000; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+        duration = 12000; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
         addUpdateListener {
             phase = it.animatedValue as Float
             val now = System.nanoTime()
@@ -77,9 +78,11 @@ class PearlDrawable(private val dp: Float, private val radiusDp: Float, private 
         val r = radiusDp * dp
         box.set(0f, top, w, h)
 
-        // the pearl: pastel colours that drift across, and a white sheen that sweeps over now and then
-        body.shader = LinearGradient(0f, 0f, w * 0.6f, h, PEARL, null, Shader.TileMode.MIRROR).also {
-            m.setTranslate(phase * w * 1.2f, 0f); it.setLocalMatrix(m) }
+        // the pearl: pastel colours that drift across, and a white sheen that sweeps over now and then. The colours move
+        // exactly one whole repeat per loop (along the gradient), so the end of the loop is the same as its start.
+        val gx = w * 0.9f; val gy = h
+        body.shader = LinearGradient(0f, 0f, gx, gy, PEARL, null, Shader.TileMode.REPEAT).also {
+            m.setTranslate(phase * gx, phase * gy); it.setLocalMatrix(m) }
         body.alpha = 238
         c.drawRoundRect(box, r, r, body)
         path.reset(); path.addRoundRect(box, r, r, Path.Direction.CW)

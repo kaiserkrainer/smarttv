@@ -219,9 +219,9 @@
   body.freakshake #newtag::before { content: "✨ "; } body.freakshake #newtag::after { content: " ✨"; }
   body.freakshake #poster { border: 3px solid #fff; border-radius: calc(14 * var(--u)); box-shadow: 0 calc(4 * var(--u)) 0 #ffb0d9; }
   body.freakshake .bar { height: calc(10 * var(--u)); background: rgba(255, 255, 255, .8); box-shadow: inset 0 0 0 2px #fff; }
-  body.freakshake .bar i { background: repeating-linear-gradient(-45deg, #ff3fa4 0 calc(8 * var(--u)), #fff calc(8 * var(--u)) calc(14 * var(--u)));
-    background-size: calc(40 * var(--u)) 100%; animation: stripes 1.1s linear infinite; }
-  @keyframes stripes { to { background-position: calc(40 * var(--u)) 0; } }
+  body.freakshake .bar i { background: linear-gradient(-45deg, #fff 25%, #ff3fa4 25% 50%, #fff 50% 75%, #ff3fa4 75%);
+    background-size: calc(20 * var(--u)) calc(20 * var(--u)); animation: stripes 1.1s linear infinite; }
+  @keyframes stripes { to { background-position: calc(20 * var(--u)) 0; } }   /* one whole tile: seamless */
   body.freakshake .lbl { font-family: var(--candy); font-weight: 700; color: var(--accent-text); }
   body.freakshake #upRow .lbl::before { content: "🧁 "; } body.freakshake #chRow .lbl::before, body.freakshake #backRow .lbl::before { content: "☁️ "; }
   body.freakshake #actions button, body.freakshake .screen .btns button { font-family: var(--candy); border: 2px dashed #ff9fd6; border-radius: 999px; background: rgba(255, 255, 255, .88);
