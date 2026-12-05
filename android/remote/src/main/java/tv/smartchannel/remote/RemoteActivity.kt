@@ -35,9 +35,22 @@ class RemoteActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(10, 1, 36); window.navigationBarColor = Color.rgb(7, 1, 26)
+        applyBars(prefs.getString("theme", "black") ?: "black")
         showSetup("Looking for your TV box…")
         thread { connect() }
+    }
+
+    /** The phone's status and navigation bars follow the look chosen in the app's Settings. */
+    @Suppress("DEPRECATION")
+    private fun applyBars(theme: String) {
+        val light = theme == "white"
+        val color = when (theme) { "white" -> Color.rgb(246, 244, 239); "retro" -> Color.rgb(10, 1, 36); else -> Color.rgb(12, 12, 13) }
+        window.statusBarColor = color; window.navigationBarColor = color
+        var flags = window.decorView.systemUiVisibility and
+            (android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR).inv()
+        if (light) flags = flags or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.decorView.systemUiVisibility = flags
+        prefs.edit().putString("theme", theme).apply()
     }
 
     private fun isBox(host: String, timeout: Int = 1500): Boolean = runCatching {
@@ -72,9 +85,10 @@ class RemoteActivity : Activity() {
 
     private fun showSetup(msg: String) {
         val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(60, 60, 60, 60); setBackgroundColor(Color.rgb(10, 1, 36)) }
-        col.addView(TextView(this).apply { text = "Smart Channel"; textSize = 30f; setTextColor(Color.rgb(255, 95, 162)); gravity = Gravity.CENTER })
-        status = TextView(this).apply { text = msg; textSize = 16f; setTextColor(Color.rgb(220, 210, 245)); gravity = Gravity.CENTER; setPadding(0, 30, 0, 30) }
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(60, 60, 60, 60); setBackgroundColor(Color.rgb(12, 12, 13)) }
+        col.addView(TextView(this).apply { text = "Smart Channel"; textSize = 28f; setTextColor(Color.rgb(242, 239, 232)); gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL) })
+        status = TextView(this).apply { text = msg; textSize = 16f; setTextColor(Color.rgb(170, 165, 155)); gravity = Gravity.CENTER; setPadding(0, 30, 0, 30) }
         col.addView(status)
         val input = EditText(this).apply { hint = "Box address, e.g. 192.168.1.50"; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
@@ -90,8 +104,12 @@ class RemoteActivity : Activity() {
 
     private fun open(host: String) {
         val w = WebView(this).apply {
-            setBackgroundColor(Color.rgb(7, 1, 26))
+            setBackgroundColor(Color.rgb(12, 12, 13))
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+            // the page tells the app which look is chosen, so the phone's bars match (it can only set these colours)
+            addJavascriptInterface(object {
+                @android.webkit.JavascriptInterface fun setTheme(t: String) { main.post { applyBars(t) } }
+            }, "SmartChannelApp")
             webViewClient = object : WebViewClient() {
                 override fun onReceivedError(v: WebView, req: WebResourceRequest, err: WebResourceError) {
                     if (req.isForMainFrame) showSetup("Lost the TV box. Is it on?")

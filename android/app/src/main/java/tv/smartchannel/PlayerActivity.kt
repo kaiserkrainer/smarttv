@@ -40,6 +40,7 @@ private val MAGENTA = Color.rgb(255, 43, 214); private val PINK = Color.rgb(255,
 private val YELLOW = Color.rgb(255, 224, 102); private val CYAN = Color.rgb(41, 240, 255); private val MUTED = Color.rgb(185, 172, 220)
 private val DISPLAY: Typeface = Typeface.create(Typeface.create("sans-serif-black", Typeface.NORMAL), Typeface.BOLD_ITALIC)
 private val SCRIPT: Typeface = Typeface.create("cursive", Typeface.BOLD)
+private val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
 /** Text painted in 80s chrome (sky, a dark horizon line, then a sunset) with a dark outline for contrast. */
 class ChromeText(ctx: Context) : TextView(ctx) {
@@ -61,31 +62,37 @@ class ChromeText(ctx: Context) : TextView(ctx) {
     }
 }
 
-/** Sunset-coloured progress bar with a soft glow. */
-class SunsetBar(ctx: Context) : View(ctx) {
+/** Progress bar: a sunset gradient with a glow in the Retro look, a plain gold line in the others. */
+class SunsetBar(ctx: Context, private val look: Look) : View(ctx) {
     var fraction = 0f; set(v) { field = v.coerceIn(0f, 1f); invalidate() }
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(40, 255, 255, 255) }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = look.track }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = look.accent }
     override fun onDraw(c: Canvas) {
         val r = height / 2f
         c.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, track)
-        fill.shader = LinearGradient(0f, 0f, width.toFloat(), 0f, intArrayOf(MAGENTA, PINK, ORANGE, YELLOW), null, Shader.TileMode.CLAMP)
-        fill.setShadowLayer(14f, 0f, 0f, PINK)
+        if (look.retro) {
+            fill.shader = LinearGradient(0f, 0f, width.toFloat(), 0f, intArrayOf(MAGENTA, PINK, ORANGE, YELLOW), null, Shader.TileMode.CLAMP)
+            fill.setShadowLayer(14f, 0f, 0f, PINK)
+        }
         c.drawRoundRect(RectF(0f, 0f, width * fraction, height.toFloat()), r, r, fill)
     }
-    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+    init { if (look.retro) setLayerType(LAYER_TYPE_SOFTWARE, null) }
 }
 
 class PlayerActivity : Activity(), PlayerUi {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var player: ExoPlayer
+    private lateinit var overlay: FrameLayout        // everything drawn over the video; rebuilt when the look changes
+    private var look = Look.current()
+    private var switchingAnim: ValueAnimator? = null
     private lateinit var banner: LinearLayout
-    private lateinit var title: ChromeText
+    private lateinit var title: TextView
     private lateinit var sub: TextView
     private lateinit var why: TextView
     private lateinit var bar: SunsetBar
     private lateinit var upNext: TextView
     private lateinit var chNext: TextView
+    private lateinit var chRow: LinearLayout
     private lateinit var poster: android.widget.ImageView
     private lateinit var summary: TextView
     private lateinit var newTag: TextView
@@ -225,6 +232,13 @@ class PlayerActivity : Activity(), PlayerUi {
     override fun notify(msg: String) = main.post { showToast(msg) }.let { }
     override fun refreshInfo() = main.post { playing?.let { showBanner(it) } }.let { }
 
+    /** A new look was chosen in Settings: rebuild what's drawn over the video (the video keeps playing). */
+    override fun themeChanged() = main.post {
+        expanded = false
+        buildOverlay()
+        playing?.let { showBanner(it) }
+    }.let { }
+
     private fun clearTimeout() { startTimeout?.let { main.removeCallbacks(it) }; startTimeout = null }
 
     // ---------- remote ----------
@@ -329,11 +343,14 @@ class PlayerActivity : Activity(), PlayerUi {
     /** The remote's shortcuts, drawn like the real buttons: key badges and coloured dots. */
     private fun buildLegend(): LinearLayout {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        fun label(t: String) = TextView(this).apply { text = t; textSize = 14f; setTextColor(Color.rgb(225, 215, 245)); setPadding(dpi(6f), 0, dpi(18f), 0) }
+        val labelColor = if (look.retro) Color.rgb(225, 215, 245) else look.text2
+        fun label(t: String) = TextView(this).apply { text = t; textSize = 14f; setTextColor(labelColor); setPadding(dpi(6f), 0, dpi(18f), 0) }
         fun key(t: String) = TextView(this).apply {
-            text = t; textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); setPadding(dpi(8f), dpi(3f), dpi(8f), dpi(3f))
-            background = GradientDrawable().apply { cornerRadius = dp(6f); setColor(Color.argb(90, 255, 255, 255)); setStroke(dpi(1f), Color.argb(160, 255, 255, 255)) } }
-        fun dot(c: Int) = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dpi(2f), Color.argb(200, 255, 255, 255)) } }
+            text = t; textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(if (look.retro) Color.WHITE else look.text)
+            setPadding(dpi(8f), dpi(3f), dpi(8f), dpi(3f))
+            background = GradientDrawable().apply { cornerRadius = dp(6f); setColor(look.keyBg); setStroke(dpi(1f), look.keyStroke) } }
+        val ring = if (look.id == "white") Color.argb(90, 0, 0, 0) else Color.argb(200, 255, 255, 255)
+        fun dot(c: Int) = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dpi(if (look.retro) 2f else 1f), ring) } }
         row.addView(key("CH+")); row.addView(label("next"))
         row.addView(key("CH−")); row.addView(label("back"))
         row.addView(key("OK")); legendOkLabel = label("more info"); row.addView(legendOkLabel)
@@ -348,7 +365,8 @@ class PlayerActivity : Activity(), PlayerUi {
     private fun expandBanner() {
         val c = playing ?: return
         expanded = true
-        summary.maxLines = 14; why.maxLines = 3
+        summary.maxLines = if (look.retro) 14 else 5; why.maxLines = 3
+        episodeDesc.maxLines = 3; episodeDesc.ellipsize = android.text.TextUtils.TruncateAt.END
         val ep = c.descr.trim()
         if (ep.isNotEmpty() && !summary.text.contains(ep.take(40))) { episodeDesc.text = "This episode: $ep"; episodeDesc.visibility = View.VISIBLE }
         if (summary.text.isNullOrBlank() && ep.isEmpty()) { summary.text = "No description in the guide for this one."; summary.visibility = View.VISIBLE }
@@ -373,9 +391,14 @@ class PlayerActivity : Activity(), PlayerUi {
             val skip = runCatching { Engine.picks(n) }.getOrDefault(emptyList())
             main.post {
                 if (many != expanded) return@post
-                upNext.text = sched.joinToString("\n") { fit("UP NEXT  ${T.hm(it.at)}  ${it.c.title}" + if (many) "  ·  ${shortChannel(it.c.channel)}" else "") }
-                chNext.text = skip.mapIndexed { i, c -> fit((if (i == 0) "CH+  ▸ " else "then ▸ ") + "${c.title}  ·  ${shortChannel(c.channel)}") }.joinToString("\n")
-                chNext.visibility = if (skip.isEmpty()) View.GONE else View.VISIBLE
+                if (look.retro) {
+                    upNext.text = sched.joinToString("\n") { fit("UP NEXT  ${T.hm(it.at)}  ${it.c.title}" + if (many) "  ·  ${shortChannel(it.c.channel)}" else "") }
+                    chNext.text = skip.mapIndexed { i, c -> fit((if (i == 0) "CH+  ▸ " else "then ▸ ") + "${c.title}  ·  ${shortChannel(c.channel)}") }.joinToString("\n")
+                } else {
+                    upNext.text = sched.joinToString("\n") { fit("${T.hm(it.at)}   ${it.c.title}" + if (many) "  ·  ${shortChannel(it.c.channel)}" else "", 64) }
+                    chNext.text = skip.joinToString("\n") { fit("${it.title}  ·  ${shortChannel(it.channel)}", 64) }
+                }
+                chRow.visibility = if (skip.isEmpty()) View.GONE else View.VISIBLE
             }
         }
     }
@@ -402,7 +425,7 @@ class PlayerActivity : Activity(), PlayerUi {
 
     private fun showList() {
         thread {
-            val items = Engine.picks(8)
+            val items = Engine.picks(7)
             main.post {
                 listItems = items; listSel = 0; renderList()
                 listPanel.visibility = View.VISIBLE; listPanel.translationX = dp(60f); listPanel.alpha = 0f
@@ -419,13 +442,18 @@ class PlayerActivity : Activity(), PlayerUi {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(dpi(12f), dpi(9f), dpi(12f), dpi(9f))
-                background = if (i == listSel) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(Color.argb(150, 255, 43, 214), Color.argb(30, 255, 43, 214))).apply { cornerRadius = dp(12f); setStroke(dpi(1.5f), MAGENTA) } else null
+                background = when {
+                    i != listSel -> null
+                    look.retro -> GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.argb(150, 255, 43, 214), Color.argb(30, 255, 43, 214))).apply { cornerRadius = dp(12f); setStroke(dpi(1.5f), MAGENTA) }
+                    else -> GradientDrawable().apply { cornerRadius = dp(10f); setColor(look.selBg); setStroke(dpi(1f), look.accent) }
+                }
             }
-            row.addView(ChromeText(this).apply { text = "${i + 1}"; typeface = DISPLAY; textSize = 26f; minWidth = dpi(40f) })
+            row.addView(if (look.retro) ChromeText(this).apply { text = "${i + 1}"; typeface = DISPLAY; textSize = 26f; minWidth = dpi(40f) }
+                        else TextView(this).apply { text = "${i + 1}"; typeface = MEDIUM; textSize = 20f; setTextColor(look.accentText); minWidth = dpi(34f) })
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(10f), 0, 0, 0) }
-            col.addView(TextView(this).apply { text = c.title; setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.DEFAULT_BOLD; maxLines = 1 })
-            col.addView(TextView(this).apply { text = "${T.hm(c.start)}–${T.hm(c.stop)}  ·  ${c.channel}"; setTextColor(MUTED); textSize = 13f; maxLines = 1 })
+            col.addView(TextView(this).apply { text = c.title; setTextColor(look.text); textSize = 18f; typeface = if (look.retro) Typeface.DEFAULT_BOLD else MEDIUM; maxLines = 1 })
+            col.addView(TextView(this).apply { text = "${T.hm(c.start)}–${T.hm(c.stop)}  ·  ${c.channel}"; setTextColor(look.muted); textSize = 13f; maxLines = 1 })
             row.addView(col)
             listRows.addView(row)
         }
@@ -442,90 +470,137 @@ class PlayerActivity : Activity(), PlayerUi {
         root.addView(PlayerView(this).apply {
             id = VIDEO_ID; useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; setShutterBackgroundColor(Color.BLACK)
         }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        overlay = FrameLayout(this)
+        root.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        setContentView(root)
+        buildOverlay()
+    }
 
-        // banner along the bottom
+    /** The banner, the skip-order list, the "switching" sign and the toast, in the current look. */
+    private fun buildOverlay() {
+        look = Look.current()
+        val retro = look.retro
+        overlay.removeAllViews()
+        switchingAnim?.cancel()
+
+        // banner along the bottom: a full-width glow in the Retro look, a floating card in the others
         banner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; alpha = 0f
-            setPadding(dpi(48f), dpi(22f), dpi(48f), dpi(26f))
-            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(Color.argb(245, 10, 2, 32), Color.argb(225, 22, 4, 52), Color.argb(0, 22, 4, 52)))
+            if (retro) {
+                setPadding(dpi(48f), dpi(22f), dpi(48f), dpi(26f))
+                background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                    intArrayOf(Color.argb(245, 10, 2, 32), Color.argb(225, 22, 4, 52), Color.argb(0, 22, 4, 52)))
+            } else {
+                setPadding(dpi(28f), dpi(22f), dpi(28f), dpi(20f))
+                background = GradientDrawable().apply { cornerRadius = dp(18f); setColor(look.panel); setStroke(dpi(1f), look.panelStroke) }
+                elevation = dp(6f)
+            }
         }
-        val neon = View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Color.TRANSPARENT, MAGENTA, CYAN, Color.TRANSPARENT)) }
-        banner.addView(neon, LinearLayout.LayoutParams(MATCH_PARENT, dpi(2f)).apply { bottomMargin = dpi(14f) })
+        if (retro) {
+            val neon = View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.TRANSPARENT, MAGENTA, CYAN, Color.TRANSPARENT)) }
+            banner.addView(neon, LinearLayout.LayoutParams(MATCH_PARENT, dpi(2f)).apply { bottomMargin = dpi(14f) })
+        }
         val bannerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
         poster = android.widget.ImageView(this).apply {
             scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.GONE
-            background = GradientDrawable().apply { cornerRadius = dp(12f); setColor(Color.argb(120, 0, 0, 0)); setStroke(dpi(2f), MAGENTA) }
-            setPadding(dpi(2f), dpi(2f), dpi(2f), dpi(2f)); clipToOutline = true; elevation = dp(8f)
+            background = GradientDrawable().apply { cornerRadius = dp(if (retro) 12f else 10f); setColor(Color.argb(120, 0, 0, 0))
+                if (retro) setStroke(dpi(2f), MAGENTA) }
+            if (retro) setPadding(dpi(2f), dpi(2f), dpi(2f), dpi(2f))
+            clipToOutline = true; elevation = dp(if (retro) 8f else 2f)
         }
         bannerRow.addView(poster, LinearLayout.LayoutParams(dpi(118f), dpi(172f)).apply { marginEnd = dpi(24f) })
         val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bannerRow.addView(textCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         banner.addView(bannerRow)
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
-        top.addView(TextView(this).apply { text = "Smart"; typeface = SCRIPT; textSize = 26f; setTextColor(PINK); setShadowLayer(16f, 0f, 0f, MAGENTA)
-            setPadding(0, 0, dpi(14f), dpi(6f)) })
-        title = ChromeText(this).apply { typeface = DISPLAY; textSize = 40f; maxLines = 1; setShadowLayer(18f, 0f, 3f, Color.argb(160, 255, 95, 162)) }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = if (retro) Gravity.BOTTOM else Gravity.CENTER_VERTICAL }
+        if (retro) {
+            top.addView(TextView(this).apply { text = "Smart"; typeface = SCRIPT; textSize = 26f; setTextColor(PINK); setShadowLayer(16f, 0f, 0f, MAGENTA)
+                setPadding(0, 0, dpi(14f), dpi(6f)) })
+            title = ChromeText(this).apply { typeface = DISPLAY; textSize = 40f; maxLines = 1; setShadowLayer(18f, 0f, 3f, Color.argb(160, 255, 95, 162)) }
+        } else {
+            top.addView(LogoView(this, look.accent), LinearLayout.LayoutParams(dpi(30f), dpi(30f)).apply { marginEnd = dpi(14f) })
+            title = TextView(this).apply { typeface = MEDIUM; textSize = 32f; maxLines = 1; setTextColor(look.text)
+                ellipsize = android.text.TextUtils.TruncateAt.END }
+        }
         top.addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        clock = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 24f; setTextColor(CYAN); setShadowLayer(14f, 0f, 0f, CYAN) }
+        clock = TextView(this).apply {
+            if (retro) { typeface = Typeface.MONOSPACE; textSize = 24f; setTextColor(CYAN); setShadowLayer(14f, 0f, 0f, CYAN) }
+            else { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); textSize = 24f; setTextColor(look.muted) }
+            text = T.localHm() }
         top.addView(clock)
         textCol.addView(top)
-        newTag = TextView(this).apply { text = "NEW EPISODE"; textSize = 11f; letterSpacing = 0.18f; setTextColor(Color.WHITE)
+        newTag = TextView(this).apply { text = "NEW EPISODE"; textSize = 11f; letterSpacing = 0.18f
             typeface = Typeface.DEFAULT_BOLD; visibility = View.GONE; setPadding(dpi(8f), dpi(3f), dpi(8f), dpi(3f))
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(MAGENTA, ORANGE)).apply { cornerRadius = dp(6f) } }
-        textCol.addView(newTag, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
-        sub = TextView(this).apply { textSize = 18f; setTextColor(CYAN); setShadowLayer(10f, 0f, 0f, Color.argb(160, 41, 240, 255)) }
+            if (retro) { setTextColor(Color.WHITE); background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(MAGENTA, ORANGE)).apply { cornerRadius = dp(6f) } }
+            else { setTextColor(look.accentInk); background = GradientDrawable().apply { cornerRadius = dp(5f); setColor(look.accent) } } }
+        textCol.addView(newTag, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(6f) })
+        sub = TextView(this).apply { textSize = 18f
+            if (retro) { setTextColor(CYAN); setShadowLayer(10f, 0f, 0f, Color.argb(160, 41, 240, 255)) } else setTextColor(look.accentText) }
         textCol.addView(sub, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
-        summary = TextView(this).apply { textSize = 15f; setTextColor(Color.rgb(230, 222, 250)); maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE }
+        summary = TextView(this).apply { textSize = 15f; setTextColor(look.text2); maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE; setLineSpacing(0f, 1.1f) }
         textCol.addView(summary, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(6f) })
-        episodeDesc = TextView(this).apply { textSize = 15f; setTextColor(Color.rgb(255, 236, 200)); visibility = View.GONE
+        episodeDesc = TextView(this).apply { textSize = 15f; setTextColor(if (retro) Color.rgb(255, 236, 200) else look.text2); visibility = View.GONE
             setLineSpacing(0f, 1.15f) }
         textCol.addView(episodeDesc, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(8f) })
-        why = TextView(this).apply { textSize = 15f; setTextColor(Color.rgb(255, 211, 244)); maxLines = 1 }
+        why = TextView(this).apply { textSize = 14f; setTextColor(if (retro) Color.rgb(255, 211, 244) else look.muted); maxLines = 1 }
         textCol.addView(why, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(6f) })
-        bar = SunsetBar(this)
-        textCol.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dpi(8f)).apply { topMargin = dpi(14f) })
-        upNext = TextView(this).apply { textSize = 16f; setTextColor(YELLOW); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setShadowLayer(10f, 0f, 0f, Color.argb(180, 255, 224, 102)) }
-        textCol.addView(upNext, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
-        chNext = TextView(this).apply { textSize = 16f; setTextColor(PINK); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setShadowLayer(10f, 0f, 0f, Color.argb(170, 255, 43, 214)); visibility = View.GONE }
-        textCol.addView(chNext, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
-        textCol.addView(buildLegend(), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
-        root.addView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        bar = SunsetBar(this, look)
+        textCol.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dpi(if (retro) 8f else 4f)).apply { topMargin = dpi(14f) })
+        // "up next" and "CH+": in the calm looks a small label column on the left, the lines beside it
+        fun labelView(t: String) = TextView(this).apply { text = t; textSize = 15f; setTextColor(look.muted); visibility = if (retro) View.GONE else View.VISIBLE }
+        upNext = TextView(this).apply { textSize = 16f
+            if (retro) { setTextColor(YELLOW); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setShadowLayer(10f, 0f, 0f, Color.argb(180, 255, 224, 102)) }
+            else { setTextColor(look.text); setLineSpacing(0f, 1.1f) } }
+        val upRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
+            addView(labelView("Up next"), LinearLayout.LayoutParams(dpi(96f), WRAP_CONTENT)); addView(upNext) }
+        textCol.addView(upRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
+        chNext = TextView(this).apply { textSize = 16f
+            if (retro) { setTextColor(PINK); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setShadowLayer(10f, 0f, 0f, Color.argb(170, 255, 43, 214)) }
+            else { setTextColor(look.text); setLineSpacing(0f, 1.1f) } }
+        chRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
+            addView(labelView("CH+"), LinearLayout.LayoutParams(dpi(96f), WRAP_CONTENT)); addView(chNext) }
+        textCol.addView(chRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
+        textCol.addView(buildLegend(), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(14f) })
+        overlay.addView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
+            if (!retro) { leftMargin = dpi(40f); rightMargin = dpi(40f); bottomMargin = dpi(28f) } })
 
-        // "switching" VHS caption
+        // "switching" sign
         switching = TextView(this).apply {
-            text = "▶▶  SWITCHING"; typeface = DISPLAY; textSize = 34f; setTextColor(Color.WHITE); letterSpacing = 0.15f
-            setShadowLayer(20f, 3f, 0f, MAGENTA); visibility = View.GONE
+            visibility = View.GONE
+            if (retro) { text = "▶▶  SWITCHING"; typeface = DISPLAY; textSize = 34f; setTextColor(Color.WHITE); letterSpacing = 0.15f; setShadowLayer(20f, 3f, 0f, MAGENTA) }
+            else { text = "Switching…"; typeface = MEDIUM; textSize = 20f; setTextColor(look.text); setPadding(dpi(26f), dpi(12f), dpi(26f), dpi(12f))
+                background = GradientDrawable().apply { cornerRadius = dp(28f); setColor(look.panel); setStroke(dpi(1f), look.panelStroke) } }
         }
-        root.addView(switching, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
-        ValueAnimator.ofFloat(0.55f, 1f).apply { duration = 600; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE
+        overlay.addView(switching, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        switchingAnim = ValueAnimator.ofFloat(if (retro) 0.55f else 0.7f, 1f).apply {
+            duration = if (retro) 600 else 900; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE
             addUpdateListener { switching.alpha = it.animatedValue as Float }; start() }
 
         // skip-order list on the right
         listPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
             setPadding(dpi(22f), dpi(22f), dpi(22f), dpi(22f))
-            background = GradientDrawable().apply { setColor(Color.argb(235, 16, 5, 40)); cornerRadius = dp(20f); setStroke(dpi(1.5f), Color.argb(140, 255, 43, 214)) }
+            background = GradientDrawable().apply { setColor(look.panel); cornerRadius = dp(if (retro) 20f else 18f); setStroke(dpi(if (retro) 1.5f else 1f), look.panelStroke) }
         }
-        listPanel.addView(TextView(this).apply { text = "ALSO ON NOW  ·  SKIP ORDER"; textSize = 13f; letterSpacing = 0.2f
-            setTextColor(CYAN); typeface = Typeface.DEFAULT_BOLD; setShadowLayer(10f, 0f, 0f, CYAN) })
-        listPanel.addView(TextView(this).apply { text = "▲▼ choose   ·   OK watch   ·   ◀ close"; textSize = 12f; setTextColor(MUTED)
-            setPadding(0, dpi(4f), 0, dpi(10f)) })
+        listPanel.addView(TextView(this).apply {
+            if (retro) { text = "ALSO ON NOW  ·  SKIP ORDER"; textSize = 13f; letterSpacing = 0.2f; setTextColor(CYAN); typeface = Typeface.DEFAULT_BOLD; setShadowLayer(10f, 0f, 0f, CYAN) }
+            else { text = "Also on now"; textSize = 19f; setTextColor(look.text); typeface = MEDIUM } })
+        listPanel.addView(TextView(this).apply {
+            text = if (retro) "▲▼ choose   ·   OK watch   ·   ◀ close" else "In skip order   ·   ▲▼ choose   ·   OK watch   ·   ◀ close"
+            textSize = 12f; setTextColor(look.muted); setPadding(0, dpi(4f), 0, dpi(10f)) })
         listRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         listPanel.addView(listRows)
-        root.addView(listPanel, FrameLayout.LayoutParams(dpi(470f), WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dpi(40f) })
+        overlay.addView(listPanel, FrameLayout.LayoutParams(dpi(470f), WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dpi(40f) })
 
         // toast at the top
         toast = TextView(this).apply {
-            textSize = 18f; setTextColor(Color.WHITE); alpha = 0f; setPadding(dpi(22f), dpi(12f), dpi(22f), dpi(12f))
-            background = GradientDrawable().apply { setColor(Color.argb(235, 20, 4, 44)); cornerRadius = dp(30f); setStroke(dpi(1.5f), MAGENTA) }
+            textSize = 18f; setTextColor(look.text); alpha = 0f; setPadding(dpi(22f), dpi(12f), dpi(22f), dpi(12f))
+            background = GradientDrawable().apply { setColor(look.panel); cornerRadius = dp(30f)
+                setStroke(dpi(if (retro) 1.5f else 1f), if (retro) MAGENTA else look.panelStroke) }
         }
-        root.addView(toast, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dpi(36f) })
-        setContentView(root)
+        overlay.addView(toast, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dpi(36f) })
     }
 
     companion object { const val VIDEO_ID = 0x5c01 }

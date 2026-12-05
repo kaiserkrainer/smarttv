@@ -9,13 +9,24 @@ Built for a Formuler Z11 Pro MAX (Android 11 TV box) with an Xtream Codes IPTV s
 
 | Folder / file | What it is |
 |---|---|
-| `android/app` | **The app that runs on the TV box.** Plays the picks full screen (Google Media3), shows an 80s-chrome banner with what's on, why it was picked and what's next, handles the remote, refreshes the guide, looks up show details and artwork, runs the optional AI jobs, and serves the tablet/phone app. |
+| `android/app` | **The app that runs on the TV box.** Plays the picks full screen (Google Media3), shows a banner with what's on, why it was picked and what's next, handles the remote, refreshes the guide, looks up show details and artwork, runs the optional AI jobs, and serves the tablet/phone app. |
 | `android/remote` | **The phone app**: a tiny Android app that finds the box on the home Wi-Fi and shows its app full screen. |
 | `windows` | **The Windows app** (`Smart Channel.exe`) for a Windows tablet or PC: finds the box on the home Wi-Fi by itself, remembers it, and opens the tablet app in its own window. |
 | `web/index.html` | **The tablet/phone app**: now playing, up next, skip order, highlights, volume, subtitles, your preferences and settings. Served by the box at `http://<box-ip>:8765/`. |
 | `*.py` | The first prototype, which ran on a PC and drove the box over adb/VLC. Kept for reference and testing; the box app replaces it. |
 | `config.example.json` | IPTV login template → copy to `config.json`. |
 | `profile.example.json` | Household taste profile template → copy to `profile.json`. |
+
+## Looks
+
+Three looks, chosen under **Settings → Look** in the app: **Black & gold** (the default), **White & gold**, or the
+original **Retro 80s**. The choice is kept on the box, so the TV, the tablet/phone page, the phone app and the Windows app
+all change together.
+
+The logo is a TV with a two-pronged aerial and an "on air" signal on its screen, drawn from one shape on a 100-unit grid
+in three places: `windows/SmartChannel.cs` (which also makes every icon: the Windows icon, the page's favicon, and the
+Android launcher icon and TV banner via `--make-android-art icon.png banner.png`), `android/app/.../Look.kt` (the TV
+banner) and an SVG in `web/index.html`.
 
 ## How it picks
 

@@ -1,5 +1,6 @@
 // Smart Channel for Windows: finds the Smart Channel box on the home Wi-Fi and opens its tablet app in its own window.
 // Build it with build.ps1, which uses the C# compiler that comes with Windows (nothing to download).
+// This file also draws the Smart Channel logo and every icon made from it (Windows, the page's favicon, the Android apps).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,14 +15,15 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Smart Channel")]
 [assembly: System.Reflection.AssemblyProduct("Smart Channel")]
 [assembly: System.Reflection.AssemblyDescription("Smart Channel")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 namespace SmartChannel
 {
@@ -32,15 +34,18 @@ namespace SmartChannel
         [STAThread]
         static void Main(string[] args)
         {
-            // used by build.ps1: draw the icon (and the page's favicon) from the same artwork as the splash screen
+            // used by build.ps1: the Windows icon and the page's favicon
             if (args.Length == 3 && args[0] == "--make-icon") { Art.WriteIcon(args[1]); File.WriteAllBytes(args[2], Art.Png(64)); return; }
+            // the Android launcher icon (192x192) and TV banner (320x180)
+            if (args.Length == 3 && args[0] == "--make-android-art") { File.WriteAllBytes(args[1], Art.Png(192)); Art.WriteTvBanner(args[2]); return; }
             try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            if (args.Length >= 2 && args[0] == "--snapshot") { Splash.Snapshot(args[1], args.Length > 2 ? args[2] : null); return; }
+            // --snapshot <png> [busy|failed] [black|white|retro]: a picture of the window, for checking the design
+            if (args.Length >= 2 && args[0] == "--snapshot") { Splash.Snapshot(args[1], args.Length > 2 ? args[2] : "busy", args.Length > 3 ? args[3] : null); return; }
             string box = null;
             for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--box") box = args[i + 1];
-            Application.Run(new Splash(box));
+            Application.Run(new Splash(box, null));
         }
     }
 
@@ -48,20 +53,45 @@ namespace SmartChannel
     static class Box
     {
         public const int Port = 8765;
+        static readonly string[] Themes = { "black", "white", "retro" };
 
-        static string SaveFile
+        static string Folder { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Smart Channel"); } }
+
+        static string Read(string name)
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Smart Channel", "box.txt"); }
+            try { var f = Path.Combine(Folder, name); return File.Exists(f) ? File.ReadAllText(f).Trim() : null; } catch { return null; }
         }
 
-        public static string Saved()
+        static void Write(string name, string value)
         {
-            try { return File.Exists(SaveFile) ? File.ReadAllText(SaveFile).Trim() : null; } catch { return null; }
+            try { Directory.CreateDirectory(Folder); File.WriteAllText(Path.Combine(Folder, name), value); } catch { }
         }
 
-        public static void Save(string host)
+        public static string Saved() { return Read("box.txt"); }
+        public static void Save(string host) { Write("box.txt", host); }
+
+        /// <summary>The look chosen in the app's Settings, as last seen on the box (black and gold until we know).</summary>
+        public static string Theme()
         {
-            try { Directory.CreateDirectory(Path.GetDirectoryName(SaveFile)); File.WriteAllText(SaveFile, host); } catch { }
+            var t = Read("theme.txt");
+            return Themes.Contains(t) ? t : "black";
+        }
+
+        /// <summary>Asks the box which look is chosen and remembers it for the next start.</summary>
+        public static void LearnTheme(string host)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create("http://" + host + ":" + Port + "/api/settings");
+                req.Timeout = 2500; req.ReadWriteTimeout = 2500; req.Proxy = null;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    var m = Regex.Match(r.ReadToEnd(), "\"theme\"\\s*:\\s*\"(\\w+)\"");
+                    if (m.Success && Themes.Contains(m.Groups[1].Value)) Write("theme.txt", m.Groups[1].Value);
+                }
+            }
+            catch { }
         }
 
         /// <summary>"http://192.168.1.50:8765/" or "192.168.1.50" both become "192.168.1.50".</summary>
@@ -144,7 +174,25 @@ namespace SmartChannel
         }
     }
 
-    /// <summary>The little 80s splash window shown while the box is found, and where to type its address if it can't be.</summary>
+    /// <summary>The colours of one look.</summary>
+    class Palette
+    {
+        public Color Back, Text, Muted, Gold, GoldText, Line, Field, Surface, Ink;
+
+        public static Palette For(string theme)
+        {
+            if (theme == "white") return new Palette {
+                Back = Color.FromArgb(248, 246, 241), Text = Color.FromArgb(27, 26, 23), Muted = Color.FromArgb(130, 125, 114),
+                Gold = Color.FromArgb(200, 164, 93), GoldText = Color.FromArgb(138, 106, 44), Line = Color.FromArgb(28, 0, 0, 0),
+                Field = Color.White, Surface = Color.FromArgb(238, 235, 228), Ink = Color.FromArgb(27, 26, 23) };
+            return new Palette {
+                Back = Color.FromArgb(16, 16, 17), Text = Color.FromArgb(242, 239, 232), Muted = Color.FromArgb(142, 137, 127),
+                Gold = Color.FromArgb(200, 164, 93), GoldText = Color.FromArgb(217, 182, 110), Line = Color.FromArgb(30, 255, 255, 255),
+                Field = Color.FromArgb(26, 26, 28), Surface = Color.FromArgb(34, 34, 36), Ink = Color.FromArgb(20, 20, 20) };
+        }
+    }
+
+    /// <summary>The small window shown while the box is found, and where to type its address if it can't be.</summary>
     class Splash : Form
     {
         const float W = 480, H = 300, Horizon = 196;
@@ -157,17 +205,24 @@ namespace SmartChannel
 
         readonly float k;
         readonly string forced;
+        readonly string theme;
+        readonly bool retro;
+        readonly Palette pal;
         readonly Timer anim = new Timer { Interval = 33 };
         readonly TextBox address = new TextBox();
         readonly Button connect = new Button(), retry = new Button();
         readonly RectangleF closeBox = new RectangleF(W - 38, 4, 34, 34);
         float phase;
         bool busy = true;
+        bool still;   // snapshot mode: no searching, no animation
         string status = "Finding your Smart Channel box…";
 
-        public Splash(string forced)
+        public Splash(string forced, string themeOverride)
         {
             this.forced = forced;
+            theme = themeOverride ?? Box.Theme();
+            retro = theme == "retro";
+            pal = Palette.For(theme);
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) k = g.DpiX / 96f;
             Text = "Smart Channel";
             FormBorderStyle = FormBorderStyle.None;
@@ -175,20 +230,29 @@ namespace SmartChannel
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(S(W), S(H));
             DoubleBuffered = true;
-            BackColor = Ink;
+            BackColor = retro ? Ink : pal.Back;
             KeyPreview = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
+            float y = retro ? 252 : 238;
             address.Font = new Font("Segoe UI", 11f);
             address.BorderStyle = BorderStyle.FixedSingle;
-            address.BackColor = Color.FromArgb(34, 14, 70);
-            address.ForeColor = Color.White;
-            address.Location = new Point(S(40), S(254));
+            address.BackColor = retro ? Color.FromArgb(34, 14, 70) : pal.Field;
+            address.ForeColor = retro ? Color.White : pal.Text;
+            address.Location = new Point(S(40), S(y + 2));
             address.Width = S(200);
             address.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; TryAddress(); } };
             address.HandleCreated += (s, e) => SendMessage(address.Handle, 0x1501, (IntPtr)1, "Box address, e.g. 192.168.1.50");
-            Style(connect, "Connect", Color.FromArgb(255, 63, 164), new RectangleF(250, 252, 84, 32));
-            Style(retry, "Search again", Color.FromArgb(56, 214, 255), new RectangleF(342, 252, 98, 32));
+            if (retro)
+            {
+                Style(connect, "Connect", Color.FromArgb(255, 63, 164), Ink, new RectangleF(250, y, 84, 32));
+                Style(retry, "Search again", Color.FromArgb(56, 214, 255), Ink, new RectangleF(342, y, 98, 32));
+            }
+            else
+            {
+                Style(connect, "Connect", pal.Gold, pal.Ink, new RectangleF(250, y, 84, 32));
+                Style(retry, "Search again", pal.Surface, pal.Text, new RectangleF(342, y, 98, 32));
+            }
             connect.Click += (s, e) => TryAddress();
             retry.Click += (s, e) => Run(null);
             Controls.AddRange(new Control[] { address, connect, retry });
@@ -198,13 +262,13 @@ namespace SmartChannel
 
         int S(float v) { return (int)Math.Round(v * k); }
 
-        void Style(Button b, string text, Color c, RectangleF r)
+        void Style(Button b, string text, Color back, Color fore, RectangleF r)
         {
             b.Text = text;
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderSize = 0;
-            b.FlatAppearance.MouseOverBackColor = ControlPaint.Light(c, 0.4f);
-            b.BackColor = c; b.ForeColor = Ink; b.UseVisualStyleBackColor = false;
+            b.FlatAppearance.MouseOverBackColor = ControlPaint.Light(back, 0.25f);
+            b.BackColor = back; b.ForeColor = fore; b.UseVisualStyleBackColor = false;
             b.Font = new Font("Segoe UI Semibold", 10f);
             b.Cursor = Cursors.Hand;
             b.Bounds = new Rectangle(S(r.X), S(r.Y), S(r.Width), S(r.Height));
@@ -220,8 +284,6 @@ namespace SmartChannel
             base.OnHandleCreated(e);
             try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }   // rounded corners on Windows 11
         }
-
-        bool still;   // snapshot mode: no searching, no animation
 
         protected override void OnShown(EventArgs e) { base.OnShown(e); if (still) return; anim.Start(); Run(forced); }
 
@@ -262,6 +324,7 @@ namespace SmartChannel
             string url = "http://" + host + ":" + Box.Port + "/";
             try { Process.Start(new ProcessStartInfo("msedge.exe", "--app=" + url + " --window-size=1280,820") { UseShellExecute = true }); }
             catch { try { Process.Start(url); } catch { } }
+            Task.Run(() => Box.LearnTheme(host));          // so the next start already uses the chosen look
             var t = new Timer { Interval = 1500 };
             t.Tick += (s, e) => { t.Stop(); Close(); };
             t.Start();
@@ -305,6 +368,41 @@ namespace SmartChannel
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.ScaleTransform(k, k);
+            if (retro) PaintRetro(g); else PaintCalm(g);
+        }
+
+        /// <summary>Black and gold, or white and gold: the logo, the name, and one line of status.</summary>
+        void PaintCalm(Graphics g)
+        {
+            using (var b = new SolidBrush(pal.Back)) g.FillRectangle(b, 0, 0, W, H);
+            float logo = 64;
+            Art.Logo(g, (W - logo) / 2, busy ? 46 : 30, logo, pal.Gold, 1);
+            using (var f = new Font("Segoe UI Semibold", 26f, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (var fmt = new StringFormat { Alignment = StringAlignment.Center })
+            using (var b = new SolidBrush(pal.Text))
+                g.DrawString("Smart Channel", f, b, new RectangleF(0, busy ? 122 : 104, W, 40), fmt);
+
+            var words = busy ? new RectangleF(40, 172, 400, 24) : new RectangleF(40, 150, 400, 80);
+            using (var f = new Font("Segoe UI", 14f, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = busy ? StringAlignment.Center : StringAlignment.Center })
+            using (var b = new SolidBrush(pal.Muted))
+                g.DrawString(status, f, b, words, fmt);
+
+            if (busy)
+            {
+                // a thin line with a gold segment gliding along it
+                var track = new RectangleF(190, 214, 100, 2);
+                using (var b = new SolidBrush(pal.Line)) g.FillRectangle(b, track);
+                float x = track.X + (track.Width - 28) * (float)(0.5 - 0.5 * Math.Cos(phase * Math.PI * 4));
+                using (var b = new SolidBrush(pal.Gold)) g.FillRectangle(b, x, track.Y, 28, track.Height);
+            }
+            using (var pen = new Pen(pal.Muted, 1.4f))
+            { g.DrawLine(pen, W - 27, 15, W - 15, 27); g.DrawLine(pen, W - 15, 15, W - 27, 27); }
+        }
+
+        /// <summary>The original 80s look: a sunset over a neon grid.</summary>
+        void PaintRetro(Graphics g)
+        {
             Art.Scene(g, W, H, Horizon, 84, phase, 2, 1.2f);
             Title(g);
 
@@ -316,7 +414,6 @@ namespace SmartChannel
 
             if (busy)
             {
-                // a scanner light sliding back and forth
                 var track = new RectangleF(170, 220, 140, 3);
                 using (var b = new SolidBrush(Color.FromArgb(50, 255, 255, 255))) g.FillRectangle(b, track);
                 float x = track.X + (track.Width - 40) * (float)(0.5 - 0.5 * Math.Cos(phase * Math.PI * 4));
@@ -374,10 +471,10 @@ namespace SmartChannel
             }
         }
 
-        /// <summary>Saves a picture of the window (for checking the design): state "failed" shows the address box.</summary>
-        public static void Snapshot(string file, string state)
+        /// <summary>Saves a picture of the window (for checking the design).</summary>
+        public static void Snapshot(string file, string state, string theme)
         {
-            using (var f = new Splash(null))
+            using (var f = new Splash(null, theme))
             {
                 f.still = true; f.phase = 0.3f;
                 f.ShowInTaskbar = false;
@@ -396,9 +493,11 @@ namespace SmartChannel
         }
     }
 
-    /// <summary>The artwork: an 80s sunset with a neon grid, for the splash screen and the app icon.</summary>
+    /// <summary>The artwork: the Smart Channel logo and icons, plus the 80s scene for the Retro look.</summary>
     static class Art
     {
+        public static readonly Color Gold = Color.FromArgb(200, 164, 93);
+
         public static GraphicsPath Rounded(RectangleF r, float rad)
         {
             var p = new GraphicsPath();
@@ -411,13 +510,94 @@ namespace SmartChannel
             return p;
         }
 
+        /// <summary>
+        /// The logo, in a size x size square: a TV with a two-pronged aerial, and an "on air" signal on its screen.
+        /// The same shape is drawn by the TV app (Look.kt) and the page (an SVG in index.html), from these numbers
+        /// on a 100-unit grid. detail 0 is for tiny sizes: bolder lines and no signal arcs.
+        /// </summary>
+        public static void Logo(Graphics g, float x, float y, float size, Color color, int detail)
+        {
+            var st = g.Save();
+            g.TranslateTransform(x, y);
+            g.ScaleTransform(size / 100f, size / 100f);
+            float w = detail == 0 ? 9f : 6f;
+            using (var pen = new Pen(color, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var fill = new SolidBrush(color))
+            {
+                g.DrawLine(pen, 50, 31, 32, 10);                      // aerial
+                g.DrawLine(pen, 50, 31, 68, 10);
+                using (var screen = Rounded(new RectangleF(10, 31, 80, 57), 11)) g.DrawPath(pen, screen);
+                float r = detail == 0 ? 10f : 7f;                     // the "on air" dot
+                g.FillEllipse(fill, 50 - r, 59.5f - r, 2 * r, 2 * r);
+                if (detail >= 1)                                       // and its signal
+                {
+                    g.DrawArc(pen, 50 - 18, 59.5f - 18, 36, 36, 140, 80);
+                    g.DrawArc(pen, 50 - 18, 59.5f - 18, 36, 36, -40, 80);
+                }
+            }
+            g.Restore(st);
+        }
+
+        /// <summary>The app icon: the gold logo on a near-black rounded square.</summary>
+        static Bitmap Render(int s)
+        {
+            var bmp = new Bitmap(s, s, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.Clear(Color.Transparent);
+                float pad = s >= 32 ? s / 32f : 0;
+                var r = new RectangleF(pad, pad, s - 2 * pad, s - 2 * pad);
+                using (var shape = Rounded(r, r.Width * 0.22f))
+                {
+                    using (var bg = new LinearGradientBrush(new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2), Color.FromArgb(30, 30, 32), Color.FromArgb(12, 12, 13), 90f))
+                        g.FillPath(bg, shape);
+                    if (s >= 48)
+                        using (var rim = new Pen(Color.FromArgb(34, 255, 255, 255), s / 128f)) g.DrawPath(rim, shape);
+                }
+                bool tiny = s < 24;
+                float glyph = r.Width * (tiny ? 0.8f : 0.64f);
+                Logo(g, r.X + (r.Width - glyph) / 2, r.Y + (r.Height - glyph) / 2 + glyph * 0.01f, glyph, Gold, tiny ? 0 : 1);
+            }
+            return bmp;
+        }
+
+        public static byte[] Png(int s)
+        {
+            using (var bmp = Render(s))
+            using (var ms = new MemoryStream()) { bmp.Save(ms, ImageFormat.Png); return ms.ToArray(); }
+        }
+
+        /// <summary>The Android TV launcher banner: the logo and the name on near-black.</summary>
+        public static void WriteTvBanner(string path)
+        {
+            using (var bmp = new Bitmap(320, 180, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    using (var bg = new LinearGradientBrush(new RectangleF(0, -1, 320, 182), Color.FromArgb(28, 28, 30), Color.FromArgb(12, 12, 13), 90f))
+                        g.FillRectangle(bg, 0, 0, 320, 180);
+                    Logo(g, 30, 58, 64, Gold, 1);
+                    using (var f = new Font("Segoe UI Semibold", 27f, FontStyle.Regular, GraphicsUnit.Pixel))
+                    using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center })
+                    using (var b = new SolidBrush(Color.FromArgb(242, 239, 232)))
+                        g.DrawString("Smart Channel", f, b, new RectangleF(106, 50, 214, 80), fmt);
+                }
+                bmp.Save(path, ImageFormat.Png);
+            }
+        }
+
         static Color Lerp(Color a, Color b, float t)
         {
             t = Math.Max(0, Math.Min(1, t));
             return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
         }
 
-        /// <summary>Sky, striped sun, glowing horizon and neon grid. phase 0..1 scrolls the grid towards you; detail 0..2.</summary>
+        /// <summary>The Retro look's 80s sunset: sky, striped sun, glowing horizon and a neon grid (phase 0..1 scrolls it).</summary>
         public static void Scene(Graphics g, float w, float h, float horizon, float sunR, float phase, int detail, float line)
         {
             Color skyTop = Color.FromArgb(12, 3, 32), skyBottom = Color.FromArgb(88, 16, 100);
@@ -440,7 +620,7 @@ namespace SmartChannel
             using (var disc = new GraphicsPath())
             {
                 disc.AddEllipse(sun);
-                g.SetClip(disc, CombineMode.Intersect);   // the stripes only cut into the sun, not the glow around it
+                g.SetClip(disc, CombineMode.Intersect);
                 for (int i = 0; i < stripes; i++)
                 {
                     float y = horizon - sunR * (0.55f - i * (0.5f / stripes));
@@ -476,42 +656,6 @@ namespace SmartChannel
             }
             using (var glow = new Pen(Color.FromArgb(80, 255, 79, 176), line * 4)) g.DrawLine(glow, 0, horizon, w, horizon);
             using (var pen = new Pen(Color.FromArgb(255, 130, 205), line * 1.3f)) g.DrawLine(pen, 0, horizon, w, horizon);
-        }
-
-        static Bitmap Render(int s)
-        {
-            float pad = s >= 32 ? s / 32f : 0;
-            var r = new RectangleF(pad, pad, s - 2 * pad, s - 2 * pad);
-            int detail = s >= 128 ? 2 : s >= 32 ? 1 : 0;
-            using (var art = new Bitmap(s, s, PixelFormat.Format32bppArgb))
-            {
-                using (var g = Graphics.FromImage(art))
-                {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    g.TranslateTransform(r.X, r.Y);
-                    Scene(g, r.Width, r.Height, r.Height * 0.62f, r.Width * 0.33f, 0.35f, detail, Math.Max(1f, s / 96f));
-                }
-                var bmp = new Bitmap(s, s, PixelFormat.Format32bppArgb);
-                using (var g = Graphics.FromImage(bmp))
-                using (var shape = Rounded(r, r.Width * 0.2f))
-                using (var tex = new TextureBrush(art))
-                {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    g.Clear(Color.Transparent);
-                    g.FillPath(tex, shape);
-                    if (s >= 48)
-                        using (var rim = new Pen(Color.FromArgb(90, 255, 255, 255), s / 96f)) g.DrawPath(rim, shape);
-                }
-                return bmp;
-            }
-        }
-
-        public static byte[] Png(int s)
-        {
-            using (var bmp = Render(s))
-            using (var ms = new MemoryStream()) { bmp.Save(ms, ImageFormat.Png); return ms.ToArray(); }
         }
 
         /// <summary>A 32-bit icon image in the classic format (small sizes are safest this way).</summary>

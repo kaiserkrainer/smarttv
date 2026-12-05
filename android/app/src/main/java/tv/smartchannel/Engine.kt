@@ -41,6 +41,8 @@ interface PlayerUi {
     fun toggleSubtitles(): Boolean
     /** {on, available}: whether subtitles are switched on, and whether this channel sends any. */
     fun subtitles(): JSONObject
+    /** The look was changed in Settings: restyle the screen. */
+    fun themeChanged() {}
 }
 
 /** Everything the smart channel can do (port of actions.py), shared by the remote, the TV screen and the tablet. */
@@ -332,6 +334,7 @@ object Engine {
 
     fun state(): JSONObject {
         val out = JSONObject().put("now", T.now()).put("refreshed", db.meta("refreshed") ?: JSONObject.NULL)
+            .put("theme", Settings.theme())      // so every open app follows a change of look straight away
         val cur = current()
         if (cur != null) {
             val st = db.meta("current_start")?.toLongOrNull(); val sp = db.meta("current_stop")?.toLongOrNull()

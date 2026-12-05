@@ -21,11 +21,16 @@ object Settings {
     fun anthropic(): String = load().optString("anthropic")
     fun model(): String = load().optString("model").takeIf { it in MODELS } ?: "claude-opus-5-5"
 
+    /** The look for the TV and every app: "black" (black and gold, the default), "white" (white and gold) or "retro". */
+    val THEMES = listOf("black", "white", "retro")
+    fun theme(): String = load().optString("theme").takeIf { it in THEMES } ?: "black"
+
     /** Saves whichever fields were filled in; returns what changed. */
     @Synchronized fun save(p: JSONObject): Set<String> {
         val o = load(); val changed = mutableSetOf<String>()
-        for (k in listOf("tmdb", "anthropic", "model")) {
+        for (k in listOf("tmdb", "anthropic", "model", "theme")) {
             val v = p.optString(k).trim()
+            if (k == "theme" && v !in THEMES) continue
             if (v.isNotEmpty() && v != o.optString(k)) { o.put(k, v); changed += k }
         }
         if (p.optBoolean("clear_tmdb")) { o.remove("tmdb"); changed += "tmdb" }
@@ -40,7 +45,7 @@ object Settings {
         .put("tmdb_set", tmdb().isNotEmpty()).put("anthropic_set", anthropic().isNotEmpty())
         .put("tmdb_check", synchronized(checks) { checks.optString("tmdb") })
         .put("anthropic_check", synchronized(checks) { checks.optString("anthropic") })
-        .put("model", model()).put("models", JSONObject(MODELS as Map<*, *>))
+        .put("model", model()).put("models", JSONObject(MODELS as Map<*, *>)).put("theme", theme())
         .put("weekly_scan", Engine.db.meta("weekly_scan")?.toLongOrNull()?.let { T.hm(it) + " " + java.time.Instant.ofEpochSecond(it).atZone(T.LT).toLocalDate() } ?: "")
         .put("ai_busy", AiJobs.busy)
 }

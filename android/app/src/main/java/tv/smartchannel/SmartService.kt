@@ -157,6 +157,7 @@ class SmartService : Service() {
             "import" -> Engine.import(p)
             "settings" -> {
                 val changed = Settings.save(p)
+                if ("theme" in changed) Engine.ui?.themeChanged()
                 if ("tmdb" in changed && Tmdb.configured()) {
                     val err = Tmdb.test(); Settings.setCheck("tmdb", err ?: "ok")
                     if (err == null) thread { ShowInfo.retryUnknown() }
@@ -165,7 +166,10 @@ class SmartService : Service() {
                     val err = Ai.test(); Settings.setCheck("anthropic", err ?: "ok")
                     if (err == null) thread(name = "ai") { AiJobs.runDue() }
                 }
-                Settings.status().put("ok", true).put("message", if (changed.isEmpty()) "Nothing changed." else "Settings saved.")
+                Settings.status().put("ok", true).put("message", when {
+                    changed.isEmpty() -> "Nothing changed."
+                    changed == setOf("theme") -> "Look changed."
+                    else -> "Settings saved." })
             }
             "ai" -> {
                 if (!Ai.configured()) JSONObject().put("ok", false).put("message", "Add an Anthropic API key in Settings first.")
