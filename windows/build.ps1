@@ -24,3 +24,9 @@ $exe = Join-Path $dist 'Smart Channel.exe'
 & $csc @common "/win32icon:$ico" "/out:$exe" $src
 if ($LASTEXITCODE -ne 0) { throw 'compile failed' }
 Write-Host "Built $exe"
+
+# 3. the installer, with the app packed inside it
+$setup = Join-Path $dist 'Smart Channel Setup.exe'
+& $csc @common "/win32icon:$ico" '/main:SmartChannel.SetupProgram' "/resource:$exe,SmartChannel.exe" "/out:$setup" $src (Join-Path $here 'Setup.cs')
+if ($LASTEXITCODE -ne 0) { throw 'compile failed' }
+Write-Host "Built $setup"

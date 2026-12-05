@@ -41,11 +41,48 @@ namespace SmartChannel
             try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            // run by Settings > Apps > Smart Channel > Uninstall (see Setup.cs)
+            if (args.Length >= 1 && args[0] == "--uninstall") { Uninstaller.Run(args.Contains("--quiet")); return; }
             // --snapshot <png> [busy|failed] [black|white|retro]: a picture of the window, for checking the design
             if (args.Length >= 2 && args[0] == "--snapshot") { Splash.Snapshot(args[1], args.Length > 2 ? args[2] : "busy", args.Length > 3 ? args[3] : null); return; }
             string box = null;
             for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--box") box = args[i + 1];
             Application.Run(new Splash(box, null));
+        }
+    }
+
+    /// <summary>Where Smart Channel Setup puts things (for this Windows user only, so no admin rights are needed).</summary>
+    static class InstallPaths
+    {
+        public static string Folder { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Smart Channel"); } }
+        public static string Exe { get { return Path.Combine(Folder, "Smart Channel.exe"); } }
+        public static string DesktopLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Smart Channel.lnk"); } }
+        public static string MenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Smart Channel.lnk"); } }
+        public static string Settings { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Smart Channel"); } }
+        public const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SmartChannel";
+    }
+
+    /// <summary>Removes what Setup added: the shortcuts, the Apps-list entry, the remembered box address and the app itself.</summary>
+    static class Uninstaller
+    {
+        public static void Run(bool quiet)
+        {
+            if (!quiet && MessageBox.Show("Remove Smart Channel from this PC?\n\nOnly this computer is affected; the TV box keeps working as before.",
+                    "Smart Channel", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            foreach (var lnk in new[] { InstallPaths.DesktopLink, InstallPaths.MenuLink })
+                try { if (File.Exists(lnk)) File.Delete(lnk); } catch { }
+            try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(InstallPaths.UninstallKey, false); } catch { }
+            try { if (Directory.Exists(InstallPaths.Settings)) Directory.Delete(InstallPaths.Settings, true); } catch { }
+            // a running program can't delete itself: a hidden command removes the app's own folder a moment after it exits
+            string here = Path.GetDirectoryName(Application.ExecutablePath) ?? "";
+            if (string.Equals(here.TrimEnd('\\'), InstallPaths.Folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                try
+                {
+                    Process.Start(new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"" + InstallPaths.Folder + "\"")
+                        { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
+                }
+                catch { }
+            if (!quiet) MessageBox.Show("Smart Channel has been removed from this PC.", "Smart Channel", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 

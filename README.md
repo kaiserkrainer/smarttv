@@ -104,8 +104,13 @@ feeds don't). When it's on, subtitles appear as soon as you land on a channel th
    ```
    powershell -ExecutionPolicy Bypass -File windows\build.ps1
    ```
-   and run `windows\dist\Smart Channel.exe` (a single file; copy it anywhere). It needs Microsoft Edge, which Windows
-   already has. If it can't find the box it asks for the address.
+   then run `windows\dist\Smart Channel Setup.exe` and press **Install**. It installs for the current Windows user (no
+   admin rights), adds Desktop and Start menu shortcuts, and appears in Settings → Apps for removal. (`Smart Channel.exe`
+   next to it is the app on its own, if you'd rather just copy one file.) It needs Microsoft Edge, which Windows already
+   has. If it can't find the box it asks for the address.
+
+   Note: the TV box's APK has your `config.json` (IPTV login) and `profile.json` built in, so never share that file. The
+   phone app and the Windows app contain nothing personal.
 6. Or open `http://<box-ip>:8765/` in any browser on a tablet or PC. In **Settings** you can add:
    - a **TMDB** key (film posters and ratings): https://www.themoviedb.org/settings/api
    - an **Anthropic API** key and pick the model (Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5):
