@@ -63,7 +63,7 @@ welcome screen shows the right address.
 ## How it picks
 
 Every programme on now gets a score. Hard rules first (never-again bans, no repeats within 3 hours, optional news filter,
-no TV shows made before a chosen year, channels whose guide you've flagged as wrong), then points: a sport or team you follow,
+no TV shows made before a chosen year, a channel just reported as showing the wrong thing until that programme ends), then points: a sport or team you follow,
 priority titles, this week's AI-found highlights, favourites, likes, liked genres, Christmas titles in season,
 well-regarded films, region weights, "just starting" and "new episode" bonuses; minus points for skips, kids' shows outside
 kids' hours, and so on. Skipping within 15 minutes counts as a skip; watching longer counts as watched.
@@ -87,6 +87,13 @@ switch straight away; the player starts as soon as ~0.4 s of video is buffered.
 that clearly belong to another channel (a free-streaming channel's guide on a normal channel, an East Coast guide on a West
 Coast feed) are ignored.
 
+**Wrong show?** If a channel isn't showing what its guide says, "Wrong show?" (on the TV's expanded banner, or in the
+app's Settings) notes it in the **wrong-show log**: the channel, its guide ID, what the guide said and when. That channel is
+skipped until the programme ends and the next pick plays; nothing is blocked for good, and it doesn't count against the
+show. The log is listed in Settings (✕ removes a report made by mistake) and served at `/api/wrong`. A guide fix points a
+channel at another guide from the provider, or at none (`POST /api/guide_fix` with `chan_key` and `epg_id`); fixes are
+kept on the box through guide refreshes, so they need no app update.
+
 **Show details and artwork:** [TVmaze](https://www.tvmaze.com/api) for TV shows (no key) and
 [TMDB](https://www.themoviedb.org/) for films and anything TVmaze doesn't know (your key). Programmes of 85 minutes or more
 are looked up as films first.
@@ -103,7 +110,7 @@ for your sports; details for titles nobody else knows; schedules for Lithuanian 
 | OK or Info | show the banner: up next and the reasons for this pick, then what CH+ and CH− would switch to; press again for the expanded view with the full details, three each of up next and CH+, and the buttons |
 | ▶, Yellow, ☰ (menu) or Guide | the skip-order list (▲▼ choose, OK watch, ◀ or Back close); the banner closes first, so the list never opens behind it. (Some boxes, the Formuler included, keep the Guide button for themselves.) |
 | In the expanded view | ▼ onto the buttons, ◀ ▶ along them (Like, Never again, Wrong show?, Stop), OK presses one, ▲ back off them, Back closes (no key hints here: the buttons do it all) |
-| Red | never show this again (while the banner is expanded: this channel's guide is wrong) |
+| Red | never show this again (while the banner is expanded: wrong show, see below) |
 | Green | like |
 | Blue | stop and go back to the IPTV app |
 | Subtitles / CC (if the remote has one) | subtitles on or off |

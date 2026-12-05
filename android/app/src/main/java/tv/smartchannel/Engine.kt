@@ -105,6 +105,7 @@ object Engine {
         val since = (T.now() - RECENT).toString()
         val titles = db.keys("SELECT title_key FROM history WHERE started>? AND outcome IN ('next','never','watched')", since)
         val keys = db.keys("SELECT c.guide_key FROM history h JOIN channels c ON c.stream_id=h.stream_id WHERE h.started>? AND h.outcome='failed'", since)
+        keys += WrongShows.skippedKeys(db)        // reported as showing the wrong thing: skipped until that programme ends
         current()?.let { titles += it.titleKey; if (it.origKey.isNotEmpty()) titles += it.origKey }
         // and the original-language titles of what was played or skipped lately (so its dubbed copy isn't offered next)
         db.keys("SELECT orig_key FROM history WHERE started>? AND outcome IN ('next','never','watched') AND orig_key != ''", since).forEach { titles += it }
@@ -254,18 +255,19 @@ object Engine {
         return r
     }
 
-    /** The picked show isn't what the channel is showing: stop trusting this channel's guide and move on. */
+    /**
+     * The picked show isn't what the channel is showing: note it in the wrong-show log (to look into that channel's guide
+     * later), skip that channel until the programme ends, and move on. Nothing is blocked for good, and it doesn't count
+     * against the show.
+     */
     @Synchronized fun wrongGuide(): JSONObject {
         val cur = current() ?: return msg(false, "Nothing is playing.")
-        val key = db.readableDatabase.rawQuery("SELECT chan_key, guide_key FROM channels WHERE stream_id=?", arrayOf(cur.streamId.toString())).use {
-            if (it.moveToFirst()) it.getString(0) to it.getString(1) else null } ?: return msg(false, "Channel not found.")
-        db.writableDatabase.insertWithOnConflict("wrong_guide", null, ContentValues().apply {
-            put("chan_key", key.first); put("name", cur.channel); put("guide_key", key.second); put("created", T.now()) }, SQLiteDatabase.CONFLICT_REPLACE)
-        // every copy of this channel (HD, FHD...) loses the guide too
-        db.writableDatabase.execSQL("UPDATE channels SET guide_key='' WHERE chan_key=?", arrayOf(key.first))
+        val st = db.meta("current_start")?.toLongOrNull() ?: 0; val sp = db.meta("current_stop")?.toLongOrNull() ?: 0
+        WrongShows.record(db, cur.streamId, cur.channel, cur.title, cur.genre, st, sp)
         close("wrong")
         val r = start()
-        r.put("message", "Got it: ${cur.channel.substringAfter("| ")}'s guide is wrong, so it won't be picked from the guide again. " + r.optString("message"))
+        r.put("message", "Noted in the wrong-show log: ${cur.channel.substringAfter("| ")} wasn't showing ${cur.title}. " +
+            "That channel is skipped until the programme ends. " + r.optString("message"))
         return r
     }
 

@@ -224,6 +224,15 @@
     border-radius: 10px; padding: 10px 11px; font: 15px "Segoe UI", Roboto; outline: none; }
   .field input:focus, .field select:focus { border-color: var(--magenta); }
   .field .help { color: var(--muted); font-size: 12px; margin-top: 5px; }
+  /* the wrong-show log (Settings) */
+  .wlog { margin-top: 10px; display: grid; gap: 6px; }
+  .wlog .wh { font-size: 11.5px; color: var(--muted); }
+  .wlog .w { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+  .wlog .w .t { flex: 1; min-width: 0; color: var(--text); }
+  .wlog .w .t small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+  .wlog .w .st { font-size: 10.5px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .wlog .w .st.open { color: var(--accent-text, #ff5fa2); border-color: currentColor; }
+  .wlog .w button { border: 0; background: transparent; color: var(--muted); font-size: 15px; cursor: pointer; padding: 0 2px; line-height: 1; }
   .pill { font-size: 11.5px; padding: 4px 9px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--line); color: var(--muted); }
   .pill.ok { color: var(--green); border-color: rgba(57, 255, 158, .5); } .pill.bad { color: var(--red); border-color: rgba(255, 59, 92, .5); }
   .actions3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 16px; }
@@ -582,7 +591,8 @@
   <div class="field prefs-in-settings"><label>Your preferences</label><div class="prefs"></div></div>
   <div class="field"><label>This channel</label>
     <div class="row2"><button class="big" id="wrongBtn" style="flex:1;flex-direction:row;justify-content:center;padding:11px">Wrong show on the TV?</button></div>
-    <div class="help" id="wrongHelp">If the TV shows something other than what the app says, the provider's guide for that channel is wrong. Tap this and it won't be picked from the guide again.</div></div>
+    <div class="help" id="wrongHelp">If the TV shows something other than what the app says, the provider's guide for that channel is wrong. Tap this to note it in the wrong-show log below.</div>
+    <div class="wlog" id="wrongLog"></div></div>
   <div class="field" id="svcField" hidden><label>TV service</label>
     <div class="row2"><span class="help" id="svcNow" style="flex:1;margin:0"></span><button class="big" id="svcChange" style="flex-direction:row;padding:10px 16px">Change</button></div></div>
   <div class="field"><label>TMDB key · film posters &amp; ratings</label>
@@ -950,9 +960,27 @@ $("wrongBtn").onclick = async () => {
   const p = state && state.playing;
   if (!p) { toast("Nothing is playing."); return; }
   $("settings").classList.remove("show");
-  if (await ask("Wrong show?", `If ${p.channel} isn't showing "${p.title}", its guide is wrong. It won't be picked from the guide again, and the next pick starts.`, "It's wrong"))
+  if (await ask("Wrong show?", `If ${p.channel} isn't showing "${p.title}", its guide is wrong. It goes in the wrong-show log to look into, that channel is skipped until the programme ends, and the next pick starts. Nothing is blocked for good.`, "It's wrong"))
     post("wrong", {}, "Switching");
 };
+/** The wrong-show log: what was reported, so each channel's guide can be looked into (and fixed on the box). */
+async function loadWrongLog() {
+  try {
+    const log = await (await fetch("/api/wrong", { cache: "no-store" })).json();
+    const items = (log.reports || []).filter(r => r.status !== "dismissed").slice(0, 12);
+    const label = { open: "to look into", fixed: "fixed", dismissed: "removed" };
+    $("wrongLog").innerHTML = !items.length ? "" :
+      `<div class="wh">Wrong-show log: ${log.open} to look into</div>` + items.map(r => `<div class="w"><div class="t"><b>${esc(r.channel)}</b>
+        <small>${esc(r.when)}${r.title ? ` · the guide said "${esc(r.title)}"${r.range ? " " + esc(r.range) : ""}` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</small></div>
+        <span class="st ${esc(r.status)}">${label[r.status] || esc(r.status)}</span>
+        ${r.status === "open" ? `<button title="Remove (reported by mistake)" data-id="${r.id}">✕</button>` : ""}</div>`).join("");
+    $("wrongLog").querySelectorAll("button[data-id]").forEach(b => b.onclick = async () => {
+      await fetch("/api/wrong_status", { method: "POST", headers: { "Content-Type": "application/json", "X-Smart-Channel": "1" },
+        body: JSON.stringify({ id: +b.dataset.id, status: "dismissed", note: "removed in the app" }) });
+      loadWrongLog();
+    });
+  } catch (e) { $("wrongLog").innerHTML = ""; }
+}
 function pill(el, set, check) {
   el.className = "pill" + (check === "ok" ? " ok" : (set && check ? " bad" : ""));
   el.textContent = !set ? "not set" : check === "ok" ? "working ✓" : check ? "problem" : "saved";
@@ -964,8 +992,9 @@ async function loadSettings() {
     pill($("tmdbStatus"), st.tmdb_set, st.tmdb_check); pill($("antStatus"), st.anthropic_set, st.anthropic_check);
     $("aiModel").innerHTML = Object.entries(st.models || {}).map(([id, name]) => `<option value="${esc(id)}" ${id === st.model ? "selected" : ""}>${esc(name)}</option>`).join("");
     const p = state && state.playing; $("wrongBtn").disabled = !p;
-    $("wrongHelp").textContent = p ? `Now: "${p.title}" on ${p.channel}. If the TV shows something else, that channel's guide is wrong; tap this and it won't be picked from the guide again.`
+    $("wrongHelp").textContent = p ? `Now: "${p.title}" on ${p.channel}. If the TV shows something else, that channel's guide is wrong: tap this to note it in the wrong-show log below.`
                                    : "Available while something is playing.";
+    loadWrongLog();
     $("aiInfo").textContent = (st.ai_busy ? `Working now: ${st.ai_busy}. ` : "") + (st.weekly_scan ? `Last weekly scan: ${st.weekly_scan}.` : "No weekly scan yet.");
   } catch (e) { $("aiInfo").textContent = "Couldn't reach the TV box."; }
 }

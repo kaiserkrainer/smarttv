@@ -165,7 +165,7 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
     }
 
     private fun loadPlaylist(f: File) {
-        flagged = db.keys("SELECT chan_key FROM wrong_guide")
+        fixes = WrongShows.fixes(db)
         val w = db.writableDatabase
         w.beginTransaction()
         try {
@@ -195,10 +195,11 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
     /** Sorts one channel into a bucket and stores it; false if it's not one we'd ever play. */
     private fun store(w: SQLiteDatabase, streamId: Long, name0: String, cat: String, epgId: String, catchup: Int, url: String?, hint: String): Boolean {
         val name = name0.trim()
-        val epg = trustedGuide(name, epgId)
+        val key = Names.channelKey(name)
+        // a guide fix from the wrong-show log (WrongShows) wins over the provider's own link
+        val epg = fixes[key] ?: trustedGuide(name, epgId)
         val (bucket, lang) = Pool.bucket(name, cat, epg.isNotEmpty(), hint)
         if (bucket == "skip") return false
-        val key = Names.channelKey(name)
         w.insertWithOnConflict("channels", null, ContentValues().apply {
             put("stream_id", streamId); put("name", name); put("category", cat); put("epg_id", epg)
             put("bucket", bucket); put("lang", lang); put("catchup_days", catchup); put("chan_key", key)
@@ -214,7 +215,7 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
         val cats = JSONArray(File(dir, "get_live_categories.json").readText()).let { a ->
             (0 until a.length()).associate { a.getJSONObject(it).getString("category_id") to a.getJSONObject(it).optString("category_name") }
         }
-        flagged = db.keys("SELECT chan_key FROM wrong_guide")
+        fixes = WrongShows.fixes(db)
         val w = db.writableDatabase
         w.beginTransaction()
         try {
@@ -251,19 +252,18 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
 
     private val FREE_STREAMING = Regex("fast|pluto|samsung|roku|stirr|xumo|freevee", RegexOption.IGNORE_CASE)
     private val WEST = Regex("\\b(west|pacific)\\b", RegexOption.IGNORE_CASE)
-    private var flagged: Set<String> = emptySet()
+    private var fixes: Map<String, String> = emptyMap()
 
     /**
      * The provider sometimes wires a channel to another channel's guide. Ignore the guide when:
      *  - it's a free-streaming channel's guide (e.g. "MotorTrend FAST TV") on a normal channel,
-     *  - a West Coast feed uses what looks like the East Coast guide (3 hours out),
-     *  - the household flagged this channel's guide as wrong ("wrong show").
+     *  - a West Coast feed uses what looks like the East Coast guide (3 hours out).
+     * (A channel reported as showing the wrong thing keeps its guide; see WrongShows for the log and for guide fixes.)
      */
     private fun trustedGuide(name: String, epg: String): String {
         if (epg.isEmpty()) return ""
         if (FREE_STREAMING.containsMatchIn(epg) && !FREE_STREAMING.containsMatchIn(name)) return ""
         if (WEST.containsMatchIn(name) && !WEST.containsMatchIn(epg)) return ""
-        if (Names.channelKey(name) in flagged) return ""
         return epg
     }
 

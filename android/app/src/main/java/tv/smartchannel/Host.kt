@@ -166,6 +166,7 @@ object Host {
                 method == "GET" && path == "/api/settings" -> json(out, Settings.status())
                 method == "GET" && path == "/api/profile" -> json(out, Prefs.view())
                 method == "GET" && path == "/api/learned" -> json(out, Learner.summary(Engine.db))
+                method == "GET" && path == "/api/wrong" -> json(out, WrongShows.log(Engine.db))
                 method == "GET" && path == "/api/setup" -> json(out, Setup.status())
                 method == "GET" && path == "/api/log" -> send(out, 200, "text/plain; charset=utf-8",
                     synchronized(Engine.log) { Engine.log.joinToString("\n") }.toByteArray())
@@ -195,6 +196,9 @@ object Host {
             "never" -> Engine.never()
             "like" -> Engine.like()
             "wrong" -> Engine.wrongGuide()
+            // the wrong-show log: mark a report fixed or dismissed; point a channel at another guide
+            "wrong_status" -> WrongShows.setStatus(Engine.db, p)
+            "guide_fix" -> WrongShows.fix(Engine.db, p).also { r -> if (r.optBoolean("reload")) thread(name = "guide") { refreshIfDue(force = true) } }
             "prefs" -> Prefs.change(p)
             // setup (the product edition): try the TV service, then save it and load the channels
             "setup_check" -> Setup.check(p)
@@ -235,7 +239,7 @@ object Host {
             }
             else -> JSONObject().put("ok", false).put("message", "Unknown action $name")
         }
-        r.optString("message").takeIf { it.isNotEmpty() && name !in setOf("key", "volume", "setup_check") }?.let { Engine.say(it) }
+        r.optString("message").takeIf { it.isNotEmpty() && name !in setOf("key", "volume", "setup_check", "wrong_status") }?.let { Engine.say(it) }
         return r
     }
 

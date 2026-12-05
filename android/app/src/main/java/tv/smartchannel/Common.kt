@@ -121,7 +121,7 @@ object Net {
     }
 }
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 7) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 8) {
     override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
     override fun onCreate(db: SQLiteDatabase) {
         listOf(
@@ -141,7 +141,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 7) {
             """CREATE TABLE title_info (title_key TEXT PRIMARY KEY, title TEXT, kind TEXT, first_year INTEGER, genres TEXT,
                christmas INTEGER, quality INTEGER, updated INTEGER)""",
         ).forEach { db.execSQL(it) }
-        onUpgrade(db, 1, 7)
+        onUpgrade(db, 1, 8)
     }
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
         if (o < 2) db.execSQL("""CREATE TABLE IF NOT EXISTS show_info (title_key TEXT PRIMARY KEY, found INTEGER, fetched INTEGER,
@@ -155,6 +155,20 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 7) {
         if (o < 6) db.execSQL("ALTER TABLE channels ADD COLUMN url TEXT")
         // what was played, under its original-language title too (so the dubbed copy isn't offered straight after)
         if (o < 7) db.execSQL("ALTER TABLE history ADD COLUMN orig_key TEXT DEFAULT ''")
+        // the wrong-show log (WrongShows.kt) replaces "never use this channel's guide again": channels flagged before go into
+        // the log and get their guide back at the next guide refresh, which is made due straight away
+        if (o < 8) {
+            db.execSQL("""CREATE TABLE IF NOT EXISTS wrong_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reported INTEGER, stream_id INTEGER,
+                channel TEXT, chan_key TEXT, guide_key TEXT, epg_id TEXT, title TEXT, descr TEXT, genre TEXT, start INTEGER, stop INTEGER,
+                status TEXT, note TEXT)""")
+            db.execSQL("CREATE TABLE IF NOT EXISTS guide_fixes (chan_key TEXT PRIMARY KEY, epg_id TEXT, note TEXT, created INTEGER)")
+            db.execSQL("""INSERT INTO wrong_reports (reported, stream_id, channel, chan_key, guide_key, epg_id, title, descr, genre, start, stop, status, note)
+                SELECT created, 0, name, chan_key, guide_key, CASE WHEN guide_key LIKE 'epg:%' THEN substr(guide_key, 5) ELSE '' END,
+                    '', '', '', 0, 0, 'open', 'Reported before the log existed; the channel had been left out of the guide since and now has it back.'
+                FROM wrong_guide""")
+            db.execSQL("UPDATE meta SET v='1' WHERE k='refreshed' AND EXISTS (SELECT 1 FROM wrong_guide)")
+            db.execSQL("DELETE FROM wrong_guide")
+        }
     }
 
     fun meta(k: String): String? = readableDatabase.rawQuery("SELECT v FROM meta WHERE k=?", arrayOf(k)).use {
