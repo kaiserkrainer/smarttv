@@ -1,0 +1,19 @@
+# Private: IPTV login and the household's taste profile (copy the *.example.json files to create your own)
+config.json
+profile.json
+android/app/src/main/assets/config.json
+android/app/src/main/assets/profile.json
+
+# Downloaded guide data, viewing history, logs
+data/
+*.log
+
+# Python and Android build leftovers
+__pycache__/
+*.pyc
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/remote/build/
+*.apk

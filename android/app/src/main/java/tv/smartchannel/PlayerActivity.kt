@@ -1,0 +1,500 @@
+package tv.smartchannel
+
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import kotlin.concurrent.thread
+
+private val MAGENTA = Color.rgb(255, 43, 214); private val PINK = Color.rgb(255, 95, 162); private val ORANGE = Color.rgb(255, 154, 60)
+private val YELLOW = Color.rgb(255, 224, 102); private val CYAN = Color.rgb(41, 240, 255); private val MUTED = Color.rgb(185, 172, 220)
+private val DISPLAY: Typeface = Typeface.create(Typeface.create("sans-serif-black", Typeface.NORMAL), Typeface.BOLD_ITALIC)
+private val SCRIPT: Typeface = Typeface.create("cursive", Typeface.BOLD)
+
+/** Text painted in 80s chrome (sky, a dark horizon line, then a sunset) with a dark outline for contrast. */
+class ChromeText(ctx: Context) : TextView(ctx) {
+    private var chrome: Shader? = null
+    private val outline: Shader = LinearGradient(0f, 0f, 0f, 1f, Color.argb(235, 18, 3, 40), Color.argb(235, 18, 3, 40), Shader.TileMode.CLAMP)
+    override fun onDraw(c: Canvas) {
+        paint.shader = outline; paint.style = Paint.Style.STROKE; paint.strokeJoin = Paint.Join.ROUND; paint.strokeWidth = textSize * 0.14f
+        super.onDraw(c)
+        paint.shader = chrome; paint.style = Paint.Style.FILL
+        super.onDraw(c)
+    }
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        chrome = LinearGradient(0f, 0f, 0f, h.toFloat(),
+            intArrayOf(Color.rgb(243, 251, 255), Color.WHITE, Color.rgb(159, 180, 224), Color.rgb(42, 27, 82), Color.rgb(59, 42, 110),
+                Color.rgb(201, 168, 255), Color.rgb(255, 224, 246)),
+            floatArrayOf(0f, .3f, .46f, .5f, .53f, .72f, 1f), Shader.TileMode.CLAMP)
+        paint.shader = chrome
+    }
+}
+
+/** Sunset-coloured progress bar with a soft glow. */
+class SunsetBar(ctx: Context) : View(ctx) {
+    var fraction = 0f; set(v) { field = v.coerceIn(0f, 1f); invalidate() }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(40, 255, 255, 255) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(c: Canvas) {
+        val r = height / 2f
+        c.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), r, r, track)
+        fill.shader = LinearGradient(0f, 0f, width.toFloat(), 0f, intArrayOf(MAGENTA, PINK, ORANGE, YELLOW), null, Shader.TileMode.CLAMP)
+        fill.setShadowLayer(14f, 0f, 0f, PINK)
+        c.drawRoundRect(RectF(0f, 0f, width * fraction, height.toFloat()), r, r, fill)
+    }
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+}
+
+class PlayerActivity : Activity(), PlayerUi {
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var player: ExoPlayer
+    private lateinit var banner: LinearLayout
+    private lateinit var title: ChromeText
+    private lateinit var sub: TextView
+    private lateinit var why: TextView
+    private lateinit var bar: SunsetBar
+    private lateinit var upNext: TextView
+    private lateinit var poster: android.widget.ImageView
+    private lateinit var summary: TextView
+    private lateinit var newTag: TextView
+    private lateinit var episodeDesc: TextView
+    private lateinit var legendRedLabel: TextView
+    private lateinit var legendOkLabel: TextView
+    private var expanded = false
+    @Volatile private var subsOn = false
+    @Volatile private var subsAvailable = false
+    private val posterCache = android.util.LruCache<String, android.graphics.Bitmap>(24)
+    private lateinit var clock: TextView
+    private lateinit var switching: TextView
+    private lateinit var listPanel: LinearLayout
+    private lateinit var listRows: LinearLayout
+    private lateinit var toast: TextView
+    private var playing: Candidate? = null
+    private var listItems: List<Candidate> = emptyList()
+    private var listSel = 0
+    private var startTimeout: Runnable? = null
+
+    private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+    private fun dpi(v: Float) = dp(v).toInt()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Engine.init(this)
+        SmartService.ensure(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        buildUi()
+        val http = DefaultHttpDataSource.Factory().setUserAgent(Net.UA).setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000).setReadTimeoutMs(20_000)
+        // Start playing as soon as ~0.4 s of video is buffered (the default waits for 2.5 s), so switches feel instant.
+        val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(2_000, 20_000, 400, 1_000)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        player = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(http)).setLoadControl(loadControl).build()
+        findViewById<PlayerView>(VIDEO_ID).player = player
+        // Subtitles: remembered between channels; when on, the player picks a subtitle/caption track by itself wherever
+        // the channel sends one (English preferred, unlabelled tracks accepted).
+        subsOn = getSharedPreferences("player", MODE_PRIVATE).getBoolean("subtitles", false)
+        applySubtitles()
+        findViewById<PlayerView>(VIDEO_ID).subtitleView?.apply {
+            setUserDefaultStyle(); setUserDefaultTextSize()
+            setBottomPaddingFraction(0.08f)
+        }
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) {
+                    clearTimeout(); switching.visibility = View.GONE
+                    if (Engine.switchAskedAt > 0) {
+                        Engine.note("on screen ${android.os.SystemClock.elapsedRealtime() - Engine.switchAskedAt} ms after the switch was asked for")
+                        Engine.switchAskedAt = 0
+                    }
+                }
+                if (state == Player.STATE_BUFFERING) switching.visibility = View.VISIBLE
+            }
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                subsAvailable = tracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT }
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                clearTimeout(); thread { Engine.onPlaybackFailed() }
+            }
+        })
+        Engine.ui = this
+        main.post(clockTick)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Engine.ui = this
+        val pend = Engine.takePending()
+        if (pend != null) play(Net.streamUrl(pend.streamId), pend)
+        else if (playing == null) thread {               // opened from the launcher: start the smart channel
+            if (Engine.current() == null) Engine.start() else main.post { refreshInfo() }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Leaving the screen (Home, or another app) stops the stream so MyTVOnline can use it.
+        if (!isChangingConfigurations) {
+            player.stop(); playing = null
+            thread { Engine.close("stopped") }
+            Engine.ui = null
+        }
+    }
+
+    override fun onDestroy() { player.release(); main.removeCallbacksAndMessages(null); super.onDestroy() }
+
+    // ---------- PlayerUi ----------
+
+    override fun play(url: String, c: Candidate) = main.post {
+        playing = c
+        switching.visibility = View.VISIBLE
+        player.setMediaItem(MediaItem.fromUri(url)); player.prepare(); player.playWhenReady = true
+        clearTimeout()
+        startTimeout = Runnable { if (player.playbackState != Player.STATE_READY) thread { Engine.onPlaybackFailed() } }.also { main.postDelayed(it, 15_000) }
+        showBanner(c)
+    }.let { }
+
+    override fun stopPlayback() = main.post { player.stop(); playing = null; hideBanner(); finish() }.let { }
+    override fun isPlaying(): Boolean = playing != null
+
+    private fun applySubtitles() {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, !subsOn)
+            .setPreferredTextLanguages("en", "eng")
+            .setSelectUndeterminedTextLanguage(true)
+            .build()
+    }
+
+    override fun toggleSubtitles(): Boolean {
+        subsOn = !subsOn
+        getSharedPreferences("player", MODE_PRIVATE).edit().putBoolean("subtitles", subsOn).apply()
+        main.post { applySubtitles(); showToast(if (subsOn) "Subtitles on" else "Subtitles off") }
+        return subsOn
+    }
+
+    override fun subtitles(): org.json.JSONObject = org.json.JSONObject().put("on", subsOn).put("available", subsAvailable)
+
+    /** Software volume, used only when the box's own volume is fixed (e.g. audio over HDMI ARC). */
+    fun setGain(f: Float) = main.post { player.volume = f.coerceIn(0f, 1f) }
+    override fun notify(msg: String) = main.post { showToast(msg) }.let { }
+    override fun refreshInfo() = main.post { playing?.let { showBanner(it) } }.let { }
+
+    private fun clearTimeout() { startTimeout?.let { main.removeCallbacks(it) }; startTimeout = null }
+
+    // ---------- remote ----------
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.repeatCount > 0 && keyCode !in listOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) return true
+        val listOpen = listPanel.visibility == View.VISIBLE
+        when (keyCode) {
+            KeyEvent.KEYCODE_CHANNEL_UP -> act { Engine.skip() }
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> act { Engine.back() }
+            KeyEvent.KEYCODE_PROG_RED -> if (expanded) { collapseBanner(); act { Engine.wrongGuide() } } else act { Engine.never() }
+            KeyEvent.KEYCODE_PROG_GREEN -> act { Engine.like() }
+            KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_DPAD_RIGHT -> if (listOpen) hideList() else showList()
+            KeyEvent.KEYCODE_PROG_BLUE -> act { Engine.stop(openMyTvOnline = true) }
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (listOpen) hideList() else playing?.let { showBanner(it) }
+            KeyEvent.KEYCODE_DPAD_UP -> if (listOpen) moveSel(-1) else playing?.let { showBanner(it) }
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (listOpen) moveSel(1) else playing?.let { showBanner(it) }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_GUIDE ->
+                if (listOpen) { val c = listItems.getOrNull(listSel); hideList(); if (c != null) act { Engine.close("next"); Engine.start(c) } }
+                else if (banner.alpha < 0.1f) playing?.let { showBanner(it) }
+                else if (!expanded) expandBanner()
+                else collapseBanner()
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> player.playWhenReady = !player.playWhenReady
+            KeyEvent.KEYCODE_CAPTIONS -> toggleSubtitles()
+            KeyEvent.KEYCODE_BACK -> if (listOpen) hideList() else if (expanded) collapseBanner() else if (banner.alpha > 0.1f) hideBanner() else act { Engine.stop() }
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        return true
+    }
+
+    private fun act(fn: () -> org.json.JSONObject) = thread {
+        val r = fn(); val m = r.optString("message"); if (m.isNotEmpty()) main.post { showToast(m) }
+    }
+
+    /** Remote buttons on the tablet app that act on this screen. */
+    fun key(name: String) = main.post {
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        when (name) {
+            "vol_up" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+            "vol_down" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+            "mute" -> am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+            "playpause" -> player.playWhenReady = !player.playWhenReady
+            "up" -> onKeyDown(KeyEvent.KEYCODE_DPAD_UP, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))
+            "down" -> onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
+            "left" -> onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+            "right" -> onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            "ok" -> onKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+            "back" -> onKeyDown(KeyEvent.KEYCODE_BACK, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+            "home" -> startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    // ---------- the on-screen banner ----------
+
+    private val hideBannerLater = Runnable { hideBanner() }
+
+    private fun showBanner(c: Candidate) {
+        if (expanded) { expanded = false; summary.maxLines = 2; why.maxLines = 1; episodeDesc.visibility = View.GONE
+            legendRedLabel.text = "never"; legendOkLabel.text = "more info" }
+        title.text = c.title
+        val now = T.now()
+        sub.text = "${c.channel}  ·  ${T.hm(c.start)}–${T.hm(c.stop)}"
+        why.text = c.why.joinToString("   ✦   ")
+        bar.fraction = if (c.stop > c.start) (now - c.start).toFloat() / (c.stop - c.start) else 0f
+        thread {
+            val next = runCatching { Engine.schedule(1).firstOrNull() }.getOrNull()
+            main.post { upNext.text = if (next != null) "UP NEXT  ${T.hm(next.at)}  ${next.c.title}" else "" }
+        }
+        poster.visibility = View.GONE; summary.visibility = View.GONE; newTag.visibility = View.GONE
+        thread { loadArt(c, 0) }
+        banner.animate().cancel()
+        if (banner.alpha < 0.99f) { banner.translationY = dp(40f); banner.alpha = 0f }
+        banner.animate().alpha(1f).translationY(0f).setDuration(380).start()
+        main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 7000)
+    }
+
+    /** TVmaze poster + summary for the banner (asks for a lookup and retries once if we don't have it yet). */
+    private fun loadArt(c: Candidate, attempt: Int) {
+        val info = ShowInfo.get(c.titleKey)
+        if (info == null) {
+            if (attempt == 0) { ShowInfo.request(c.title, Names.prefix(c.channel), urgent = true, channel = c.channel, minutes = (c.stop - c.start) / 60); Thread.sleep(3500); loadArt(c, 1) }
+            return
+        }
+        if (!info.found || playing?.titleKey != c.titleKey) return
+        val bmp = info.poster.takeIf { it.isNotEmpty() }?.let { url ->
+            posterCache.get(url) ?: runCatching {
+                Net.open(url).inputStream.use { android.graphics.BitmapFactory.decodeStream(it, null,
+                    android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }) }
+            }.getOrNull()?.also { posterCache.put(url, it) }
+        }
+        val meta = listOfNotNull(info.year.takeIf { it > 0 }?.toString(), info.rating.takeIf { it > 0 }?.let { "★ %.1f".format(it) },
+            info.genres.take(2).joinToString(" / ").takeIf { it.isNotEmpty() })
+        main.post {
+            if (playing?.titleKey != c.titleKey) return@post
+            if (bmp != null) { poster.setImageBitmap(bmp); poster.visibility = View.VISIBLE; poster.alpha = 0f; poster.animate().alpha(1f).setDuration(400).start() }
+            val text = (if (meta.isNotEmpty()) meta.joinToString("  ·  ") + "   —   " else "") + info.summary
+            if (text.isNotBlank()) { summary.text = text; summary.visibility = View.VISIBLE }
+            newTag.visibility = if (ShowInfo.isNewEpisode(info, c.start)) View.VISIBLE else View.GONE
+        }
+    }
+
+    private val RED = Color.rgb(244, 67, 54); private val GREEN = Color.rgb(76, 175, 80)
+    private val YEL = Color.rgb(255, 235, 59); private val BLUE = Color.rgb(33, 150, 243)
+
+    /** The remote's shortcuts, drawn like the real buttons: key badges and coloured dots. */
+    private fun buildLegend(): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun label(t: String) = TextView(this).apply { text = t; textSize = 14f; setTextColor(Color.rgb(225, 215, 245)); setPadding(dpi(6f), 0, dpi(18f), 0) }
+        fun key(t: String) = TextView(this).apply {
+            text = t; textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); setPadding(dpi(8f), dpi(3f), dpi(8f), dpi(3f))
+            background = GradientDrawable().apply { cornerRadius = dp(6f); setColor(Color.argb(90, 255, 255, 255)); setStroke(dpi(1f), Color.argb(160, 255, 255, 255)) } }
+        fun dot(c: Int) = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dpi(2f), Color.argb(200, 255, 255, 255)) } }
+        row.addView(key("CH+")); row.addView(label("next"))
+        row.addView(key("CH−")); row.addView(label("back"))
+        row.addView(key("OK")); legendOkLabel = label("more info"); row.addView(legendOkLabel)
+        for ((c, t) in listOf(RED to "never", GREEN to "like", YEL to "list", BLUE to "stop")) {
+            row.addView(dot(c), LinearLayout.LayoutParams(dpi(16f), dpi(16f)))
+            val l = label(t); row.addView(l); if (c == RED) legendRedLabel = l
+        }
+        return row
+    }
+
+    /** OK / Info while the banner is up: show everything about the episode. */
+    private fun expandBanner() {
+        val c = playing ?: return
+        expanded = true
+        summary.maxLines = 14; why.maxLines = 3
+        val ep = c.descr.trim()
+        if (ep.isNotEmpty() && !summary.text.contains(ep.take(40))) { episodeDesc.text = "This episode: $ep"; episodeDesc.visibility = View.VISIBLE }
+        if (summary.text.isNullOrBlank() && ep.isEmpty()) { summary.text = "No description in the guide for this one."; summary.visibility = View.VISIBLE }
+        legendRedLabel.text = "wrong show?"; legendOkLabel.text = "less"
+        thread {
+            val next = runCatching { Engine.schedule(3) }.getOrDefault(emptyList())
+            main.post { if (expanded && next.isNotEmpty()) upNext.text = next.joinToString("\n") { "UP NEXT  ${T.hm(it.at)}  ${it.c.title}  ·  ${it.c.channel.substringAfter("| ")}" } }
+        }
+        main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 30_000)
+    }
+
+    private fun collapseBanner() {
+        expanded = false
+        summary.maxLines = 2; why.maxLines = 1; episodeDesc.visibility = View.GONE
+        legendRedLabel.text = "never"; legendOkLabel.text = "more info"
+        playing?.let { c -> thread { val n = runCatching { Engine.schedule(1).firstOrNull() }.getOrNull()
+            main.post { upNext.text = if (n != null) "UP NEXT  ${T.hm(n.at)}  ${n.c.title}" else "" } } }
+        main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 7000)
+    }
+
+    private fun hideBanner() {
+        if (expanded) collapseBanner()
+        banner.animate().alpha(0f).translationY(dp(30f)).setDuration(450).start()
+    }
+
+    private fun showToast(m: String) {
+        toast.text = m; toast.animate().cancel(); toast.alpha = 0f; toast.translationY = -dp(16f)
+        toast.animate().alpha(1f).translationY(0f).setDuration(250).withEndAction {
+            toast.animate().alpha(0f).setStartDelay(3200).setDuration(400).start() }.start()
+    }
+
+    // ---------- the skip-order list (yellow button) ----------
+
+    private fun showList() {
+        thread {
+            val items = Engine.picks(8)
+            main.post {
+                listItems = items; listSel = 0; renderList()
+                listPanel.visibility = View.VISIBLE; listPanel.translationX = dp(60f); listPanel.alpha = 0f
+                listPanel.animate().translationX(0f).alpha(1f).setDuration(300).start()
+            }
+        }
+    }
+    private fun hideList() { listPanel.animate().alpha(0f).translationX(dp(60f)).setDuration(250).withEndAction { listPanel.visibility = View.GONE }.start() }
+    private fun moveSel(d: Int) { if (listItems.isEmpty()) return; listSel = (listSel + d).mod(listItems.size); renderList() }
+
+    private fun renderList() {
+        listRows.removeAllViews()
+        listItems.forEachIndexed { i, c ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dpi(12f), dpi(9f), dpi(12f), dpi(9f))
+                background = if (i == listSel) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.argb(150, 255, 43, 214), Color.argb(30, 255, 43, 214))).apply { cornerRadius = dp(12f); setStroke(dpi(1.5f), MAGENTA) } else null
+            }
+            row.addView(ChromeText(this).apply { text = "${i + 1}"; typeface = DISPLAY; textSize = 26f; minWidth = dpi(40f) })
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(10f), 0, 0, 0) }
+            col.addView(TextView(this).apply { text = c.title; setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.DEFAULT_BOLD; maxLines = 1 })
+            col.addView(TextView(this).apply { text = "${T.hm(c.start)}–${T.hm(c.stop)}  ·  ${c.channel}"; setTextColor(MUTED); textSize = 13f; maxLines = 1 })
+            row.addView(col)
+            listRows.addView(row)
+        }
+    }
+
+    // ---------- layout ----------
+
+    private val clockTick = object : Runnable {
+        override fun run() { clock.text = T.localHm(); main.postDelayed(this, 10_000) }
+    }
+
+    private fun buildUi() {
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        root.addView(PlayerView(this).apply {
+            id = VIDEO_ID; useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; setShutterBackgroundColor(Color.BLACK)
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        // banner along the bottom
+        banner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; alpha = 0f
+            setPadding(dpi(48f), dpi(22f), dpi(48f), dpi(26f))
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(Color.argb(245, 10, 2, 32), Color.argb(225, 22, 4, 52), Color.argb(0, 22, 4, 52)))
+        }
+        val neon = View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.TRANSPARENT, MAGENTA, CYAN, Color.TRANSPARENT)) }
+        banner.addView(neon, LinearLayout.LayoutParams(MATCH_PARENT, dpi(2f)).apply { bottomMargin = dpi(14f) })
+        val bannerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        poster = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.GONE
+            background = GradientDrawable().apply { cornerRadius = dp(12f); setColor(Color.argb(120, 0, 0, 0)); setStroke(dpi(2f), MAGENTA) }
+            setPadding(dpi(2f), dpi(2f), dpi(2f), dpi(2f)); clipToOutline = true; elevation = dp(8f)
+        }
+        bannerRow.addView(poster, LinearLayout.LayoutParams(dpi(118f), dpi(172f)).apply { marginEnd = dpi(24f) })
+        val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bannerRow.addView(textCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        banner.addView(bannerRow)
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        top.addView(TextView(this).apply { text = "Smart"; typeface = SCRIPT; textSize = 26f; setTextColor(PINK); setShadowLayer(16f, 0f, 0f, MAGENTA)
+            setPadding(0, 0, dpi(14f), dpi(6f)) })
+        title = ChromeText(this).apply { typeface = DISPLAY; textSize = 40f; maxLines = 1; setShadowLayer(18f, 0f, 3f, Color.argb(160, 255, 95, 162)) }
+        top.addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        clock = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 24f; setTextColor(CYAN); setShadowLayer(14f, 0f, 0f, CYAN) }
+        top.addView(clock)
+        textCol.addView(top)
+        newTag = TextView(this).apply { text = "NEW EPISODE"; textSize = 11f; letterSpacing = 0.18f; setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD; visibility = View.GONE; setPadding(dpi(8f), dpi(3f), dpi(8f), dpi(3f))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(MAGENTA, ORANGE)).apply { cornerRadius = dp(6f) } }
+        textCol.addView(newTag, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
+        sub = TextView(this).apply { textSize = 18f; setTextColor(CYAN); setShadowLayer(10f, 0f, 0f, Color.argb(160, 41, 240, 255)) }
+        textCol.addView(sub, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
+        summary = TextView(this).apply { textSize = 15f; setTextColor(Color.rgb(230, 222, 250)); maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE }
+        textCol.addView(summary, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(6f) })
+        episodeDesc = TextView(this).apply { textSize = 15f; setTextColor(Color.rgb(255, 236, 200)); visibility = View.GONE
+            setLineSpacing(0f, 1.15f) }
+        textCol.addView(episodeDesc, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(8f) })
+        why = TextView(this).apply { textSize = 15f; setTextColor(Color.rgb(255, 211, 244)); maxLines = 1 }
+        textCol.addView(why, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(6f) })
+        bar = SunsetBar(this)
+        textCol.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dpi(8f)).apply { topMargin = dpi(14f) })
+        upNext = TextView(this).apply { textSize = 16f; setTextColor(YELLOW); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setShadowLayer(10f, 0f, 0f, Color.argb(180, 255, 224, 102)) }
+        textCol.addView(upNext, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
+        textCol.addView(buildLegend(), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
+        root.addView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+
+        // "switching" VHS caption
+        switching = TextView(this).apply {
+            text = "▶▶  SWITCHING"; typeface = DISPLAY; textSize = 34f; setTextColor(Color.WHITE); letterSpacing = 0.15f
+            setShadowLayer(20f, 3f, 0f, MAGENTA); visibility = View.GONE
+        }
+        root.addView(switching, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        ValueAnimator.ofFloat(0.55f, 1f).apply { duration = 600; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { switching.alpha = it.animatedValue as Float }; start() }
+
+        // skip-order list on the right
+        listPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            setPadding(dpi(22f), dpi(22f), dpi(22f), dpi(22f))
+            background = GradientDrawable().apply { setColor(Color.argb(235, 16, 5, 40)); cornerRadius = dp(20f); setStroke(dpi(1.5f), Color.argb(140, 255, 43, 214)) }
+        }
+        listPanel.addView(TextView(this).apply { text = "ALSO ON NOW  ·  SKIP ORDER"; textSize = 13f; letterSpacing = 0.2f
+            setTextColor(CYAN); typeface = Typeface.DEFAULT_BOLD; setShadowLayer(10f, 0f, 0f, CYAN) })
+        listPanel.addView(TextView(this).apply { text = "▲▼ choose   ·   OK watch   ·   ◀ close"; textSize = 12f; setTextColor(MUTED)
+            setPadding(0, dpi(4f), 0, dpi(10f)) })
+        listRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        listPanel.addView(listRows)
+        root.addView(listPanel, FrameLayout.LayoutParams(dpi(470f), WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dpi(40f) })
+
+        // toast at the top
+        toast = TextView(this).apply {
+            textSize = 18f; setTextColor(Color.WHITE); alpha = 0f; setPadding(dpi(22f), dpi(12f), dpi(22f), dpi(12f))
+            background = GradientDrawable().apply { setColor(Color.argb(235, 20, 4, 44)); cornerRadius = dp(30f); setStroke(dpi(1.5f), MAGENTA) }
+        }
+        root.addView(toast, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dpi(36f) })
+        setContentView(root)
+    }
+
+    companion object { const val VIDEO_ID = 0x5c01 }
+}

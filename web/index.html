@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0124">
+<title>Smart Channel</title>
+<style>
+  :root {
+    --night: #07011a; --panel: rgba(16, 5, 40, .78); --line: rgba(255, 255, 255, .09); --text: #f5f0ff; --muted: #a99cc9;
+    --magenta: #ff2bd6; --pink: #ff5fa2; --orange: #ff9a3c; --yellow: #ffe066; --cyan: #29f0ff;
+    --green: #39ff9e; --red: #ff3b5c;
+    --chrome: linear-gradient(180deg, #f3fbff 0%, #ffffff 30%, #9fb4e0 46%, #2a1b52 50%, #3b2a6e 53%, #c9a8ff 72%, #ffe0f6 100%);
+    --sunset: linear-gradient(90deg, #ff2bd6 0%, #ff5fa2 35%, #ff9a3c 70%, #ffe066 100%);
+    --display: "Segoe UI Black", "Arial Black", Roboto, sans-serif;
+    --script: "Brush Script MT", "Segoe Script", cursive;
+    --r: 16px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; min-height: 100%; background: var(--night); color: var(--text);
+    font: 15px/1.4 "Segoe UI", Roboto, system-ui, sans-serif; user-select: none; }
+  button { font-family: inherit; }
+
+  /* ---------- 80s backdrop (fixed, behind everything) ---------- */
+  .bg, .bg > * { position: fixed; inset: 0; pointer-events: none; }
+  .bg { z-index: 0; background: radial-gradient(120% 60% at 50% 100%, rgba(255, 43, 214, .32), transparent 60%),
+      radial-gradient(80% 50% at 15% 0%, rgba(138, 92, 255, .3), transparent 60%), linear-gradient(180deg, #0a0124, #1a0336 55%, #2b0640 70%, #07011a); }
+  .sun { top: auto; left: 50%; bottom: 24vh; width: 40vh; height: 40vh; margin-left: -20vh; border-radius: 50%; opacity: .45;
+    background: linear-gradient(180deg, #ffe066, #ff9a3c 38%, #ff5fa2 62%, #ff2bd6);
+    -webkit-mask: linear-gradient(180deg, #000 50%, transparent 50%, transparent 55%, #000 55%, #000 63%, transparent 63%, transparent 69%, #000 69%, #000 76%, transparent 76%, transparent 83%, #000 83%);
+            mask: linear-gradient(180deg, #000 50%, transparent 50%, transparent 55%, #000 55%, #000 63%, transparent 63%, transparent 69%, #000 69%, #000 76%, transparent 76%, transparent 83%, #000 83%);
+    filter: drop-shadow(0 0 40px rgba(255, 95, 162, .7)); }
+  .floor { top: auto; height: 26vh; perspective: 240px; overflow: hidden; -webkit-mask: linear-gradient(180deg, transparent, #000 35%); mask: linear-gradient(180deg, transparent, #000 35%); }
+  .floor::before { content: ""; position: absolute; left: -50%; right: -50%; top: 0; height: 200%; transform-origin: 50% 0; transform: rotateX(62deg);
+    background-image: linear-gradient(rgba(41, 240, 255, .5) 2px, transparent 2px), linear-gradient(90deg, rgba(255, 43, 214, .5) 2px, transparent 2px);
+    background-size: 60px 60px; animation: grid 2.6s linear infinite; }
+  .horizon { top: auto; bottom: 26vh; height: 2px; background: var(--sunset); box-shadow: 0 0 16px 2px rgba(255, 95, 162, .8); opacity: .75; }
+  @keyframes grid { to { background-position: 0 60px, 0 0; } }
+
+  /* ---------- header ---------- */
+  .app { position: relative; z-index: 1; max-width: 1400px; margin: 0 auto; padding: 0 16px 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 0 10px; padding-top: max(12px, env(safe-area-inset-top)); }
+  .logo { display: flex; align-items: baseline; gap: 8px; transform: skewX(-8deg); white-space: nowrap; }
+  .logo .s { font: 400 30px/1 var(--script); color: var(--pink); text-shadow: 0 0 8px rgba(255, 95, 162, .9), 0 0 20px rgba(255, 43, 214, .6); transform: translateY(3px) rotate(-4deg); }
+  .chrome { background: var(--chrome); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .logo .c { font: 900 22px/1 var(--display); letter-spacing: 2px; font-style: italic; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #5d5280; flex: none; }
+  .dot.on { background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .spacer { flex: 1; }
+  .clock { font: 600 18px/1 Consolas, "Roboto Mono", monospace; letter-spacing: 2px; color: var(--cyan); text-shadow: 0 0 8px rgba(41, 240, 255, .8); }
+  .icon-btn { width: 40px; height: 40px; border-radius: 12px; border: 1px solid rgba(41, 240, 255, .4); background: rgba(41, 240, 255, .07);
+    color: var(--cyan); display: grid; place-items: center; cursor: pointer; flex: none; }
+  .icon-btn svg { width: 20px; height: 20px; }
+  .icon-btn:active { background: rgba(41, 240, 255, .2); }
+
+  /* ---------- layout: two columns on a tablet, one on a phone ---------- */
+  main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  @media (min-width: 901px) { .col.right { position: sticky; top: 10px; } .col.right .card { max-height: calc(100vh - 90px); display: flex; flex-direction: column; } }
+  /* phone / narrow: one column in this order: up next, now playing, also on now, highlights */
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    .col { display: contents; }
+    #upNextCard { order: 1; } #nowCard { order: 2; } #picksCard { order: 3; } #hlCard { order: 4; }
+  }
+
+  .card { position: relative; background: var(--panel); border-radius: var(--r); padding: 14px; border: 1px solid var(--line);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 14px 40px rgba(0, 0, 0, .4); overflow: hidden; }
+  .card::before { content: ""; position: absolute; left: 16px; right: 16px; top: 0; height: 2px; border-radius: 2px; z-index: 2;
+    background: linear-gradient(90deg, transparent, var(--magenta), var(--cyan), transparent); box-shadow: 0 0 10px rgba(255, 43, 214, .6); }
+  .label { font: 800 10.5px/1 "Segoe UI", Roboto, sans-serif; text-transform: uppercase; letter-spacing: 2.2px; color: var(--cyan);
+    text-shadow: 0 0 8px rgba(41, 240, 255, .5); margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  .label::before { content: ""; width: 14px; height: 2px; background: var(--sunset); }
+  .label .hint { margin-left: auto; color: var(--muted); letter-spacing: .5px; text-transform: none; font-weight: 500; text-shadow: none; }
+
+  /* ---------- now playing ---------- */
+  .art-bg { position: absolute; inset: -30px; background-size: cover; background-position: center; filter: blur(28px) saturate(1.5); opacity: 0; transition: opacity .8s; z-index: 0; }
+  .art-bg.on { opacity: .35; }
+  .now > *:not(.art-bg) { position: relative; z-index: 1; }
+  .now-row { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: start; }
+  .now-row.noart { grid-template-columns: 1fr; }
+  .poster { width: 92px; height: 134px; object-fit: cover; border-radius: 10px; border: 2px solid rgba(255, 43, 214, .8); box-shadow: 0 0 18px rgba(255, 43, 214, .4); }
+  .now-title { font: 900 26px/1.1 var(--display); font-style: italic; margin: 2px 0 6px; filter: drop-shadow(0 2px 0 rgba(0, 0, 0, .6)); word-break: break-word; }
+  .now-sub { color: var(--cyan); font-size: 14px; }
+  .meta { color: #d9cdf7; font-size: 13px; margin-top: 3px; }
+  .summary { color: #e6def8; font-size: 13.5px; line-height: 1.45; margin-top: 7px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+  .summary.open { -webkit-line-clamp: unset; display: block; }
+  .newtag { display: inline-block; margin-left: 8px; font: 800 9.5px/1 "Segoe UI", Roboto; letter-spacing: 1.5px; color: #fff; padding: 4px 7px; border-radius: 6px;
+    background: linear-gradient(90deg, var(--magenta), var(--orange)); vertical-align: 5px; }
+  .why { margin-top: 9px; display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { border: 1px solid rgba(41, 240, 255, .35); color: #bff9ff; background: rgba(41, 240, 255, .06); border-radius: 999px; padding: 2px 9px; font-size: 12px; }
+  .chip.hot { border-color: rgba(255, 43, 214, .7); color: #ffd3f4; background: rgba(255, 43, 214, .12); }
+  .bar { height: 6px; background: rgba(255, 255, 255, .08); border-radius: 6px; overflow: hidden; margin-top: 12px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--sunset); box-shadow: 0 0 10px rgba(255, 95, 162, .8); transition: width 1s linear; }
+  .controls { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .big { border: 1px solid rgba(255, 255, 255, .14); border-radius: 12px; padding: 11px 4px 9px; color: var(--text); cursor: pointer;
+    font: 700 13px/1 "Segoe UI", Roboto, sans-serif; display: flex; flex-direction: column; align-items: center; gap: 6px;
+    background: linear-gradient(180deg, #4a3d78, #2a1d50 48%, #1a1036 52%, #2b1d55); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22); }
+  .big svg { width: 22px; height: 22px; }
+  .big:active { transform: translateY(1px) scale(.98); }
+  .big.primary { background: linear-gradient(180deg, #ff6fe3, #ff2bd6 45%, #d91aa8 52%, #ff7a3c); border-color: rgba(255, 255, 255, .35); box-shadow: 0 0 18px rgba(255, 43, 214, .5); }
+  .big.like { color: var(--green); } .big.never { color: var(--red); }
+  .start { width: 100%; flex-direction: row; justify-content: center; gap: 10px; padding: 18px; font-size: 17px; letter-spacing: 1.5px; text-transform: uppercase; }
+  .extras { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .link { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; }
+  .link:active { color: var(--text); border-color: var(--muted); }
+
+  /* ---------- volume ---------- */
+  .vol { display: flex; align-items: center; gap: 10px; margin-top: 12px; position: relative; z-index: 1; }
+  .vol-btn { width: 38px; height: 38px; flex: none; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .16); color: var(--text);
+    background: linear-gradient(180deg, #4a3d78, #2a1d50 48%, #1a1036 52%, #2b1d55); display: grid; place-items: center; cursor: pointer; }
+  .vol-btn svg { width: 20px; height: 20px; }
+  .vol-btn.muted { color: var(--red); }
+  .vol input[type=range] { flex: 1; -webkit-appearance: none; appearance: none; height: 30px; background: transparent; margin: 0; }
+  .vol input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 8px;
+    background: linear-gradient(90deg, #ff2bd6, #ff9a3c var(--fill, 50%), rgba(255, 255, 255, .12) var(--fill, 50%)); }
+  .vol input[type=range]::-moz-range-track { height: 8px; border-radius: 8px; background: rgba(255, 255, 255, .12); }
+  .vol input[type=range]::-moz-range-progress { height: 8px; border-radius: 8px; background: linear-gradient(90deg, #ff2bd6, #ff9a3c); }
+  .vol input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; border-radius: 50%; margin-top: -8px;
+    background: radial-gradient(circle at 40% 35%, #fff, #c9b8ff 55%, #6b4fc0); border: 2px solid #ff2bd6; box-shadow: 0 0 12px rgba(255, 43, 214, .7); }
+  .vol input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #e9ddff; border: 2px solid #ff2bd6; }
+  .vol .val { width: 26px; text-align: right; font: 600 13px/1 Consolas, monospace; color: var(--cyan); flex: none; }
+
+  .cc-btn { font: 900 12px/1 "Segoe UI", Roboto, sans-serif; letter-spacing: .5px; }
+  .cc-btn.on { color: #fff; background: linear-gradient(180deg, #ff6fe3, #ff2bd6 45%, #d91aa8 52%, #ff7a3c); border-color: rgba(255, 255, 255, .35); }
+  .cc-btn.none { opacity: .5; }
+
+  /* ---------- preferences ---------- */
+  .pref { margin: 0 0 12px; }
+  .pref:last-child { margin-bottom: 0; }
+  .pref .pl { font: 800 10.5px/1 "Segoe UI", Roboto; letter-spacing: 1.6px; text-transform: uppercase; color: var(--pink); margin-bottom: 6px; }
+  .pchips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .pchip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgba(255, 43, 214, .5); background: rgba(255, 43, 214, .1);
+    color: #ffe3f8; border-radius: 999px; padding: 3px 4px 3px 10px; font-size: 12.5px; }
+  .pchip button { width: 20px; height: 20px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, .12); color: #fff; cursor: pointer; font-size: 12px; line-height: 1; }
+  .pchip button:active { background: rgba(255, 59, 92, .6); }
+  .pempty { color: var(--muted); font-size: 12px; }
+  .padd { display: flex; gap: 6px; }
+  .padd input { flex: 1; min-width: 0; background: rgba(0, 0, 0, .35); border: 1px solid rgba(255, 255, 255, .16); color: var(--text);
+    border-radius: 9px; padding: 8px 10px; font: 14px "Segoe UI", Roboto; outline: none; }
+  .padd input:focus { border-color: var(--magenta); }
+  .padd button { border: 1px solid rgba(41, 240, 255, .45); background: rgba(41, 240, 255, .08); color: var(--cyan); border-radius: 9px; padding: 0 12px; font-weight: 700; cursor: pointer; }
+  #prefsCard { }
+  .prefs-in-settings { display: none; }
+  @media (max-width: 900px) { #prefsCard { display: none !important; } .prefs-in-settings { display: block; } }
+
+  /* ---------- up next strip ---------- */
+  .strip { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 2px; scrollbar-width: none; }
+  .strip::-webkit-scrollbar { display: none; }
+  .tile { flex: 1 0 150px; max-width: 220px; scroll-snap-align: start; display: grid; grid-template-columns: 46px 1fr; gap: 9px; align-items: center;
+    background: rgba(255, 255, 255, .04); border: 1px solid var(--line); border-radius: 12px; padding: 7px; }
+  .tile .at { font: 700 13px/1 Consolas, monospace; color: var(--yellow); text-shadow: 0 0 8px rgba(255, 224, 102, .6); }
+  .tile .t { font-weight: 700; font-size: 13px; line-height: 1.25; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .tile .c { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ---------- skip-order list ---------- */
+  .list { overflow-y: auto; min-height: 0; flex: 1; margin: 0 -6px; scrollbar-width: thin; scrollbar-color: rgba(255, 43, 214, .5) transparent; }
+  .pick { display: grid; grid-template-columns: 26px 40px 1fr; gap: 10px; align-items: center; padding: 8px 6px; border-radius: 10px; cursor: pointer; }
+  .pick + .pick { border-top: 1px solid var(--line); }
+  .pick:active { background: rgba(255, 43, 214, .1); }
+  .pick .n { font: 900 19px/1 var(--display); font-style: italic; text-align: center; }
+  .pick:first-child { background: linear-gradient(90deg, rgba(255, 43, 214, .14), transparent 70%); }
+  .pick .t { font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pick .c { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pick .why { margin-top: 4px; } .pick .chip { font-size: 11px; padding: 1px 7px; }
+  .tag { display: inline-block; margin-left: 6px; font: 800 9px/1 "Segoe UI", Roboto; letter-spacing: 1.4px; color: #fff; padding: 3px 6px; border-radius: 5px; background: var(--sunset); vertical-align: 2px; }
+  .thumb { width: 40px; height: 58px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .15); background: rgba(255, 255, 255, .05); display: block; }
+  .thumb.none { display: grid; place-items: center; color: rgba(255, 255, 255, .3); font: 900 16px/1 var(--display); font-style: italic; }
+  .empty { color: var(--muted); font-size: 13.5px; padding: 4px 2px; }
+
+  /* ---------- highlights (folded away until there are some) ---------- */
+  details.card > summary { list-style: none; cursor: pointer; }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card > summary .label { margin: 0; }
+  details[open].card > summary .label { margin-bottom: 10px; }
+  .hl { display: grid; grid-template-columns: 84px 1fr; gap: 10px; padding: 7px 0; }
+  .hl + .hl { border-top: 1px solid var(--line); }
+  .hl .k { font: 800 10px/1.2 "Segoe UI", Roboto; text-transform: uppercase; letter-spacing: 1.2px; color: var(--pink); }
+  .hl .w { font-size: 12px; color: var(--muted); }
+
+  /* ---------- phone ---------- */
+  @media (max-width: 560px) {
+    .app { padding: 0 10px 12px; }
+    .logo .s { font-size: 24px; } .logo .c { font-size: 17px; letter-spacing: 1px; }
+    .clock { font-size: 15px; } .icon-btn { width: 36px; height: 36px; }
+    .poster { width: 74px; height: 108px; }
+    .now-title { font-size: 21px; }
+    .controls { gap: 6px; } .big { font-size: 11.5px; padding: 10px 2px 8px; } .big svg { width: 20px; height: 20px; }
+    .sun { width: 30vh; height: 30vh; margin-left: -15vh; }
+  }
+
+  /* ---------- overlays ---------- */
+  .toast { position: fixed; z-index: 10; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px); opacity: 0;
+    background: rgba(20, 4, 44, .94); border: 1px solid rgba(255, 43, 214, .6); padding: 11px 18px; border-radius: 999px; box-shadow: 0 0 20px rgba(255, 43, 214, .4);
+    transition: all .3s; max-width: 90%; pointer-events: none; font-size: 14px; text-align: center; }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .busy { position: fixed; inset: 0; z-index: 9; background: rgba(7, 1, 26, .6); display: none; place-items: center; }
+  .busy.show { display: grid; }
+  .vhs { font: 900 26px/1 var(--display); font-style: italic; letter-spacing: 3px; text-transform: uppercase; color: #fff;
+    text-shadow: 2px 0 var(--magenta), -2px 0 var(--cyan), 0 0 18px rgba(255, 43, 214, .7); animation: jitter .18s steps(2) infinite; }
+  @keyframes jitter { 50% { transform: translate(1px, -1px); } }
+  .modal { position: fixed; inset: 0; z-index: 11; display: none; place-items: center; background: rgba(7, 1, 26, .7); padding: 14px; }
+  .modal.show { display: grid; }
+  .modal .card { width: min(560px, 100%); max-height: 92vh; overflow-y: auto; padding: 20px; }
+  .modal h2 { margin: 0 0 6px; font: 900 22px/1.1 var(--display); font-style: italic; }
+  .modal p { color: var(--muted); margin: 0 0 16px; }
+  .modal .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field { margin: 12px 0; }
+  .field label { display: block; font: 800 10.5px/1 "Segoe UI", Roboto; letter-spacing: 1.8px; text-transform: uppercase; color: var(--cyan); margin-bottom: 7px; }
+  .field .row2 { display: flex; gap: 8px; align-items: center; }
+  .field input, .field select { flex: 1; min-width: 0; background: rgba(0, 0, 0, .35); border: 1px solid rgba(255, 255, 255, .18); color: var(--text);
+    border-radius: 10px; padding: 10px 11px; font: 15px "Segoe UI", Roboto; outline: none; }
+  .field input:focus, .field select:focus { border-color: var(--magenta); }
+  .field .help { color: var(--muted); font-size: 12px; margin-top: 5px; }
+  .pill { font-size: 11.5px; padding: 4px 9px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--line); color: var(--muted); }
+  .pill.ok { color: var(--green); border-color: rgba(57, 255, 158, .5); } .pill.bad { color: var(--red); border-color: rgba(255, 59, 92, .5); }
+  .actions3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 16px; }
+  .fine { color: var(--muted); font-size: 11px; margin-top: 12px; line-height: 1.5; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="bg"><div class="sun"></div><div class="horizon"></div><div class="floor"></div></div>
+
+<div class="app">
+<header>
+  <div class="logo"><span class="s">Smart</span><span class="c chrome">CHANNEL</span></div>
+  <span class="dot" id="dot" title="Connection to the TV box"></span>
+  <div class="spacer"></div>
+  <span class="clock" id="clock"></span>
+  <button class="icon-btn" id="refreshBtn" title="Refresh the TV guide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/></svg></button>
+  <button class="icon-btn" id="settingsBtn" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 01-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 010-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 014 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 010 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
+</header>
+
+<main>
+  <div class="col">
+    <section class="card now" id="nowCard">
+      <div class="art-bg" id="artBg"></div>
+      <div class="label">Now on the smart channel</div>
+      <div id="nowBody"><div class="empty">Connecting to the TV box…</div></div>
+      <div class="vol" id="volRow">
+        <button class="vol-btn cc-btn" id="ccBtn" title="Subtitles">CC</button>
+        <button class="vol-btn" id="muteBtn" title="Mute"></button>
+        <input type="range" id="volSlider" min="0" max="15" step="1" value="0" aria-label="TV volume">
+        <span class="val" id="volVal"></span>
+      </div>
+    </section>
+    <section class="card" id="upNextCard">
+      <div class="label">Up next <span class="hint">what plays when this ends</span></div>
+      <div class="strip" id="schedule"></div>
+    </section>
+    <section class="card" id="prefsCard">
+      <div class="label">Your preferences <span class="hint">picks update straight away</span></div>
+      <div class="prefs"></div>
+    </section>
+    <details class="card" id="hlCard">
+      <summary><div class="label">This week's highlights <span class="hint" id="hlCount"></span></div></summary>
+      <div id="highlights"></div>
+    </details>
+  </div>
+  <div class="col right">
+    <section class="card" id="picksCard">
+      <div class="label">Also on now <span class="hint">Next / CH+ plays #1 · tap to watch</span></div>
+      <div class="list" id="picks"></div>
+    </section>
+  </div>
+</main>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="busy" id="busy"><div class="vhs">▶▶ <span id="busyText">Switching</span></div></div>
+<div class="modal" id="modal"><div class="card"><h2 class="chrome" id="modalTitle"></h2><p id="modalText"></p>
+  <div class="row"><button class="big" id="modalNo">Cancel</button><button class="big primary" id="modalYes">Yes</button></div></div></div>
+
+<div class="modal" id="settings"><div class="card">
+  <h2 class="chrome">Settings</h2>
+  <div class="empty" style="padding:0">Keys are stored on the TV box only. Leave a box empty to keep what's saved.</div>
+  <div class="field prefs-in-settings"><label>Your preferences</label><div class="prefs"></div></div>
+  <div class="field"><label>This channel</label>
+    <div class="row2"><button class="big" id="wrongBtn" style="flex:1;flex-direction:row;justify-content:center;padding:11px">Wrong show on the TV?</button></div>
+    <div class="help" id="wrongHelp">If the TV shows something other than what the app says, the provider's guide for that channel is wrong. Tap this and it won't be picked from the guide again.</div></div>
+  <div class="field"><label>TMDB key · film posters &amp; ratings</label>
+    <div class="row2"><input id="tmdbKey" type="password" autocomplete="off" placeholder="TMDB API Read Access Token"><span class="pill" id="tmdbStatus">not set</span></div>
+    <div class="help">Get it at themoviedb.org/settings/api (API Read Access Token; the API key works too).</div></div>
+  <div class="field"><label>Anthropic API key · AI features</label>
+    <div class="row2"><input id="antKey" type="password" autocomplete="off" placeholder="Anthropic API key"><span class="pill" id="antStatus">not set</span></div>
+    <div class="help">Create one at platform.claude.com/settings/keys (a Console account, billed separately from a claude.ai plan).</div></div>
+  <div class="field"><label>AI model</label><div class="row2"><select id="aiModel"></select></div><div class="help" id="aiInfo"></div></div>
+  <div class="actions3">
+    <button class="big" id="setClose">Close</button>
+    <button class="big" id="scanNow">Scan week</button>
+    <button class="big primary" id="setSave">Save</button>
+  </div>
+  <div class="field"><label>Phone app</label><div class="help">On an Android phone on the home Wi-Fi, open this page and tap
+    <a href="/remote.apk" style="color:var(--cyan)">Download the Smart Channel phone app</a>, then install it (allow installs from your browser if asked).</div></div>
+  <div class="fine">This product uses the TMDB API but is not endorsed or certified by TMDB. TV show details from TVmaze.</div>
+</div></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const ICON = {
+  next: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 5l9 7-9 7V5zm10 0h3v14h-3z"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 5l-9 7 9 7V5zM6 5h3v14H6z"/></svg>',
+  like: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7-4.5-9.3-9A5.3 5.3 0 0112 6.3 5.3 5.3 0 0121.3 12C19 16.5 12 21 12 21z"/></svg>',
+  never: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor" width="24" height="24"><path d="M7 4l13 8-13 8V4z"/></svg>',
+};
+let state = null, busy = false;
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function chips(why) {
+  const list = Array.isArray(why) ? why : String(why || "").split(";").map(s => s.trim()).filter(Boolean);
+  return list.map(w => `<span class="chip ${/!|★|this week|'s favourite/.test(w) ? "hot" : ""}">${esc(w)}</span>`).join("");
+}
+function toast(msg) { if (!msg) return; const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 3800); }
+function ask(title, text, yes = "Yes") {
+  return new Promise(res => {
+    $("modalTitle").textContent = title; $("modalText").textContent = text; $("modalYes").textContent = yes; $("modal").classList.add("show");
+    const done = (v) => { $("modal").classList.remove("show"); res(v); };
+    $("modalYes").onclick = () => done(true); $("modalNo").onclick = () => done(false);
+  });
+}
+async function post(action, body = {}, label = "Switching") {
+  if (busy) return;
+  const slow = ["play", "next", "back", "never", "stop", "wrong"].includes(action);
+  busy = slow; if (slow) { $("busyText").textContent = label; $("busy").classList.add("show"); }
+  try {
+    const r = await fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json", "X-Smart-Channel": "1" }, body: JSON.stringify(body) });
+    const j = await r.json(); if (j.message) toast(j.message);
+  } catch (e) { toast("Couldn't reach the TV box."); }
+  finally { busy = false; $("busy").classList.remove("show"); load(); setTimeout(load, 1200); }
+}
+
+function renderNow() {
+  const p = state.playing;
+  if (!p) {
+    const top = state.picks[0];
+    $("artBg").classList.remove("on");
+    $("nowBody").innerHTML = `
+      <div class="now-title chrome" style="font-size:22px">Nothing playing</div>
+      <div class="now-sub">${top ? `Would start with <b style="color:#fff">${esc(top.title)}</b>` : "No picks right now"}</div>
+      <div style="margin-top:14px"><button class="big primary start" id="startBtn">${ICON.play} Start</button></div>`;
+    $("startBtn").onclick = () => post("play", {}, "Starting");
+    $("dot").classList.remove("on");
+    return;
+  }
+  const a = p.art || null;
+  const meta = a ? [a.year || "", a.rating ? "★ " + a.rating.toFixed(1) : "", (a.genres || []).slice(0, 3).join(" / ")].filter(Boolean).join(" · ") : "";
+  $("artBg").style.backgroundImage = a && a.poster ? `url("${a.poster}")` : "none";
+  $("artBg").classList.toggle("on", !!(a && a.poster));
+  $("nowBody").innerHTML = `
+    <div class="now-row ${a && a.poster ? "" : "noart"}">
+      ${a && a.poster ? `<img class="poster" src="${esc(a.poster_small || a.poster)}" referrerpolicy="no-referrer" alt="" onerror="this.remove()">` : ""}
+      <div>
+        <div class="now-title chrome">${esc(p.title)}${p.is_new ? '<span class="newtag">NEW</span>' : ""}</div>
+        <div class="now-sub">${esc(p.channel)} · ${esc(p.local_range)}</div>
+        ${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
+        ${a && a.summary ? `<div class="summary" id="sum">${esc(a.summary)}</div>` : ""}
+      </div>
+    </div>
+    <div class="why">${chips(p.why)}</div>
+    <div class="bar"><i id="nowBar" style="width:0"></i></div>
+    <div class="controls">
+      <button class="big primary" data-act="next">${ICON.next}Next</button>
+      <button class="big" data-act="back">${ICON.back}Back</button>
+      <button class="big like" data-act="like">${ICON.like}Like</button>
+      <button class="big never" data-act="never">${ICON.never}Never</button>
+      <button class="big" data-act="stop">${ICON.stop}Stop</button>
+    </div>
+`;
+  updateBar();
+  const sum = $("sum"); if (sum) sum.onclick = () => sum.classList.toggle("open");
+  $("nowBody").querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
+    const act = b.dataset.act;
+    if (act === "never" && !(await ask("Never again?", `"${p.title}" won't be picked again.`))) return;
+    post(act, act === "stop" ? { mytvonline: true } : {}, act === "stop" ? "Stopping" : "Switching");
+  });
+  $("dot").classList.add("on");
+}
+function updateBar() {
+  const p = state.playing, bar = $("nowBar");
+  if (!p || !bar || !p.prog_start || !p.prog_stop) return;
+  const a = Date.parse(p.prog_start), b = Date.parse(p.prog_stop);
+  bar.style.width = Math.max(0, Math.min(100, (Date.now() - a) / (b - a) * 100)) + "%";
+}
+function thumb(src, title, cls = "thumb") {
+  return src ? `<img class="${cls}" loading="lazy" referrerpolicy="no-referrer" src="${esc(src)}" alt="" onerror="this.outerHTML='<div class=&quot;${cls} none&quot;>${esc((title || "?")[0])}</div>'">`
+             : `<div class="${cls} none">${esc((title || "?")[0])}</div>`;
+}
+function renderPicks() {
+  const el = $("picks");
+  if (!state.picks.length) { el.innerHTML = '<div class="empty">Nothing suitable on right now.</div>'; return; }
+  el.innerHTML = state.picks.map((c, n) => `
+    <div class="pick" data-key="${esc(c.key)}">
+      <div class="n chrome">${n + 1}</div>
+      <div>${thumb(c.poster, c.title)}</div>
+      <div style="min-width:0"><div class="t">${esc(c.title)}${n === 0 ? '<span class="tag">NEXT</span>' : ""}</div>
+        <div class="c">${esc(c.local_range)} · ${esc(c.channel)}</div><div class="why">${chips(c.why.slice(0, 3))}</div></div>
+    </div>`).join("");
+  el.querySelectorAll(".pick").forEach(row => row.onclick = () => post("play", { key: row.dataset.key }, "Switching"));
+}
+function renderSchedule() {
+  const sc = state.schedule || [];
+  $("schedule").innerHTML = sc.length ? sc.map(x => `
+    <div class="tile">${thumb(x.poster, x.title)}
+      <div style="min-width:0"><div class="at">${esc(x.at)}</div><div class="t">${esc(x.title)}</div><div class="c">${esc(x.channel)}</div></div>
+    </div>`).join("") : '<div class="empty">Nothing planned yet.</div>';
+}
+function renderHighlights() {
+  const h = state.highlights || [];
+  $("hlCount").textContent = h.length ? `${h.length} this week` : "appears once the AI is set up";
+  const names = { premiere: "Premiere", first_run: "New episode", national_favourite: "Favourite", sport: "Sport" };
+  $("highlights").innerHTML = h.length ? h.map(x => `
+    <div class="hl"><div><div class="k">${esc(names[x.kind] || x.kind)}</div><div class="w">${esc(x.when)}</div></div>
+    <div><b>${esc(x.title)}</b> <span class="w">· ${esc(x.channel)}</span><div class="w">${esc(x.why)}</div></div></div>`).join("")
+    : '<div class="empty">Add an Anthropic key in Settings and the weekly AI scan of TV magazines lists premieres, national favourites and your team\'s matches here.</div>';
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    state = await r.json();
+    const keys = { now: JSON.stringify(state.playing) + (state.playing ? "" : (state.picks[0] || {}).key),
+                   picks: JSON.stringify(state.picks.map(p => [p.key, p.title, p.why, p.poster])),
+                   hl: JSON.stringify(state.highlights), sc: JSON.stringify(state.schedule) };
+    load.prev = load.prev || {};
+    if (keys.now !== load.prev.now) renderNow(); else updateBar();
+    if (keys.picks !== load.prev.picks) renderPicks();
+    if (keys.hl !== load.prev.hl) renderHighlights();
+    if (keys.sc !== load.prev.sc) renderSchedule();
+    updateVolume(); updateSubs();
+    load.prev = keys;
+    if (state.message) toast(state.message);
+  } catch (e) { $("dot").classList.remove("on"); }
+}
+
+$("refreshBtn").onclick = () => post("refresh");
+
+// ---- volume: the slider follows the box, except while you're moving it ----
+const VOL_ON = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const VOL_OFF = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9l6 6M22 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+let volTouchedAt = 0, volTimer = null;
+function paintVol(level, max, muted) {
+  const sl = $("volSlider"); sl.max = max; sl.value = level;
+  sl.style.setProperty("--fill", (max ? level / max * 100 : 0) + "%");
+  $("volVal").textContent = muted ? "–" : level;
+  $("muteBtn").innerHTML = muted ? VOL_OFF : VOL_ON; $("muteBtn").classList.toggle("muted", !!muted);
+}
+function updateVolume() {
+  const v = state && state.volume; if (!v) { $("volRow").style.display = "none"; return; }
+  $("volRow").style.display = "";
+  if (Date.now() - volTouchedAt > 2500) paintVol(v.level, v.max, v.muted);
+}
+async function sendVol(body) {
+  try {
+    const r = await (await fetch("/api/volume", { method: "POST", headers: { "Content-Type": "application/json", "X-Smart-Channel": "1" }, body: JSON.stringify(body) })).json();
+    if (r.volume && (body.mute || Date.now() - volTouchedAt > 600)) paintVol(r.volume.level, r.volume.max, r.volume.muted);
+  } catch (e) {}
+}
+$("volSlider").addEventListener("input", (e) => {
+  volTouchedAt = Date.now();
+  const sl = e.target; sl.style.setProperty("--fill", (sl.value / sl.max * 100) + "%"); $("volVal").textContent = sl.value;
+  if (!volTimer) volTimer = setTimeout(() => { volTimer = null; sendVol({ level: +$("volSlider").value }); }, 120);
+});
+$("volSlider").addEventListener("change", (e) => { volTouchedAt = Date.now(); sendVol({ level: +e.target.value }); });
+$("muteBtn").onclick = () => { volTouchedAt = 0; sendVol({ mute: true }); };
+
+// ---- subtitles ----
+function updateSubs() {
+  const st = state && state.subtitles, b = $("ccBtn");
+  if (!st) { b.style.display = "none"; return; }
+  b.style.display = "";
+  b.classList.toggle("on", !!st.on); b.classList.toggle("none", !st.available);
+  b.title = (st.on ? "Subtitles on" : "Subtitles off") + (st.available ? "" : " · this channel isn't sending any");
+}
+$("ccBtn").onclick = async () => {
+  try {
+    const r = await (await fetch("/api/subtitles", { method: "POST", headers: { "Content-Type": "application/json", "X-Smart-Channel": "1" }, body: "{}" })).json();
+    if (r.message) toast(r.message);
+    if (r.subtitles && state) { state.subtitles = r.subtitles; updateSubs(); }
+  } catch (e) { toast("Couldn't reach the TV box."); }
+};
+
+// ---- preferences (a panel on the tablet, inside Settings on a phone) ----
+const PREF_FIELDS = [
+  ["priority_titles", "Top priority", "e.g. The Block"],
+  ["sports_teams", "Teams", "e.g. Arsenal"],
+  ["favourite_titles", "Favourite shows", "e.g. Grand Designs"],
+  ["like_words", "Things you like", "e.g. renovation, sci-fi"],
+  ["dislike_words", "Avoid", "e.g. shopping, horoscope"],
+  ["kids_titles", "Kids' shows", "e.g. Bluey"],
+];
+let prefs = null;
+async function loadPrefs() {
+  try { prefs = await (await fetch("/api/profile", { cache: "no-store" })).json(); renderPrefs(); } catch (e) {}
+}
+function renderPrefs() {
+  if (!prefs) return;
+  const html = PREF_FIELDS.map(([f, label, ph]) => `
+    <div class="pref" data-field="${f}">
+      <div class="pl">${esc(label)}</div>
+      <div class="pchips">${(prefs[f] || []).length ? prefs[f].map(v => `<span class="pchip">${esc(v)}<button data-del="${esc(v)}" aria-label="Remove ${esc(v)}">✕</button></span>`).join("") : '<span class="pempty">none yet</span>'}</div>
+      <div class="padd"><input placeholder="${esc(ph)}" maxlength="60" enterkeyhint="done"><button>Add</button></div>
+    </div>`).join("");
+  document.querySelectorAll(".prefs").forEach(box => {
+    box.innerHTML = html;
+    box.querySelectorAll(".pref").forEach(row => {
+      const f = row.dataset.field, inp = row.querySelector("input");
+      const add = () => { const v = inp.value.trim(); if (v) changePref(f, "add", v); };
+      row.querySelector(".padd button").onclick = add;
+      inp.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
+      row.querySelectorAll("[data-del]").forEach(b => b.onclick = () => changePref(f, "remove", b.dataset.del));
+    });
+  });
+}
+async function changePref(field, op, value) {
+  try {
+    const r = await (await fetch("/api/prefs", { method: "POST", headers: { "Content-Type": "application/json", "X-Smart-Channel": "1" },
+      body: JSON.stringify({ field, op, value }) })).json();
+    if (r.message) toast(r.message);
+    if (r.ok) { prefs = r; renderPrefs(); setTimeout(load, 1500); setTimeout(load, 4000); }
+  } catch (e) { toast("Couldn't reach the TV box."); }
+}
+loadPrefs();
+
+// ---- wrong show (in Settings) ----
+$("wrongBtn").onclick = async () => {
+  const p = state && state.playing;
+  if (!p) { toast("Nothing is playing."); return; }
+  $("settings").classList.remove("show");
+  if (await ask("Wrong show?", `If ${p.channel} isn't showing "${p.title}", its guide is wrong. It won't be picked from the guide again, and the next pick starts.`, "It's wrong"))
+    post("wrong", {}, "Switching");
+};
+function pill(el, set, check) {
+  el.className = "pill" + (check === "ok" ? " ok" : (set && check ? " bad" : ""));
+  el.textContent = !set ? "not set" : check === "ok" ? "working ✓" : check ? "problem" : "saved";
+  el.title = set && check && check !== "ok" ? check : "";
+}
+async function loadSettings() {
+  try {
+    const st = await (await fetch("/api/settings", { cache: "no-store" })).json();
+    pill($("tmdbStatus"), st.tmdb_set, st.tmdb_check); pill($("antStatus"), st.anthropic_set, st.anthropic_check);
+    $("aiModel").innerHTML = Object.entries(st.models || {}).map(([id, name]) => `<option value="${esc(id)}" ${id === st.model ? "selected" : ""}>${esc(name)}</option>`).join("");
+    const p = state && state.playing; $("wrongBtn").disabled = !p;
+    $("wrongHelp").textContent = p ? `Now: "${p.title}" on ${p.channel}. If the TV shows something else, that channel's guide is wrong; tap this and it won't be picked from the guide again.`
+                                   : "Available while something is playing.";
+    $("aiInfo").textContent = (st.ai_busy ? `Working now: ${st.ai_busy}. ` : "") + (st.weekly_scan ? `Last weekly scan: ${st.weekly_scan}.` : "No weekly scan yet.");
+  } catch (e) { $("aiInfo").textContent = "Couldn't reach the TV box."; }
+}
+$("settingsBtn").onclick = () => { $("settings").classList.add("show"); loadSettings(); loadPrefs(); };
+$("setClose").onclick = () => $("settings").classList.remove("show");
+$("setSave").onclick = async () => {
+  const body = { model: $("aiModel").value };
+  if ($("tmdbKey").value.trim()) body.tmdb = $("tmdbKey").value.trim();
+  if ($("antKey").value.trim()) body.anthropic = $("antKey").value.trim();
+  $("setSave").disabled = true; $("setSave").textContent = "Checking…";
+  try {
+    const r = await (await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json", "X-Smart-Channel": "1" }, body: JSON.stringify(body) })).json();
+    toast(r.message || "Saved.");
+  } catch (e) { toast("Couldn't save settings."); }
+  $("tmdbKey").value = ""; $("antKey").value = ""; $("setSave").disabled = false; $("setSave").textContent = "Save";
+  loadSettings();
+};
+$("scanNow").onclick = () => post("ai", { job: "weekly" });
+
+const tick = () => { $("clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); };
+tick(); setInterval(tick, 1000);
+setInterval(() => { if (!busy && !document.hidden) load(); }, 5000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+load();
+</script>
+</body>
+</html>

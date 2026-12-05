@@ -1,0 +1,26 @@
+{
+  "_note": "Household taste profile. Copy to profile.json (and to android/app/src/main/assets/profile.json) and edit.",
+  "priority_titles": {
+    "The Block": "★ top favourite"
+  },
+  "favourite_titles": ["Grand Designs", "Friends", "The Good Place"],
+  "kids_titles": ["Bluey", "Numberblocks"],
+  "kids_windows": {
+    "_note": "When kids' shows are welcome (local time).",
+    "weekday": [["07:00", "08:00"], ["15:00", "19:30"]],
+    "weekend": [["07:00", "19:30"]]
+  },
+  "liked_genres": ["property/building/renovation", "period drama", "sci-fi", "fantasy", "reality", "quiz/game show", "comedy"],
+  "like_words": ["reality", "quiz", "game show", "sitcom", "comedy", "renovation", "self-build", "period drama", "sci-fi", "fantasy"],
+  "dislike_words": ["teleshopping", "infomercial", "paid programming", "shopping", "lottery", "horoscope", "qvc", "hsn"],
+  "avoid_news": true,
+  "min_year": 1990,
+  "movies": {"min_quality": 4},
+  "seasons": {"christmas": ["12-01", "12-27"]},
+  "sports_teams": {
+    "Your Team": ["your team", "your team fc"]
+  },
+  "sports": ["premier league"],
+  "region_weight": {"UK": 1.0, "LT": 0.8, "IR": 0.6, "US": 0.6, "AU": 0.5, "EN": 0.5, "CA": 0.4, "NZ": 0.4},
+  "min_minutes_left": 10
+}

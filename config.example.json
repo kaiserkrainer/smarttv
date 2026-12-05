@@ -1,0 +1,6 @@
+{
+  "server": "http://your-provider.example",
+  "username": "your-xtream-username",
+  "password": "your-xtream-password",
+  "box": "192.168.1.50:5555"
+}
