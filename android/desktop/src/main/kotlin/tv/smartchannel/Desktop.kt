@@ -24,6 +24,10 @@ object DesktopPlatform : Platform {
     override fun toggleMute() = DesktopPlayer.toggleMute()
     override fun key(name: String) = DesktopPlayer.key(name)
     override val device = "computer"
+    // the app's own jar: when this copy of the app was installed or updated
+    override val installedAt: Long by lazy {
+        runCatching { File(DesktopPlatform::class.java.protectionDomain.codeSource.location.toURI()).lastModified() }.getOrDefault(0L)
+    }
 }
 
 private val OS = System.getProperty("os.name").lowercase()

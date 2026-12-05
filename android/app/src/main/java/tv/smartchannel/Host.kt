@@ -27,6 +27,8 @@ interface Platform {
     fun key(name: String) {}
     /** What to call this device on the setup page ("What you enter stays on your …"). */
     val device: String get() = "TV box"
+    /** When the app itself was last installed or updated (ms): a page left in its files folder from before is out of date. */
+    val installedAt: Long get() = 0L
 }
 
 /** One HTTP request to the built-in web server. */
@@ -55,6 +57,7 @@ object Host {
     private var server: ServerSocket? = null
     private var workers = false
     private val routes = mutableListOf<Route>()
+    @Volatile private var staleNoted = false
 
     @Synchronized fun start(vararg extra: Route) {
         if (server != null) return
@@ -147,9 +150,12 @@ object Host {
             if (routes.any { it.handle(req, out) }) return
             when {
                 method == "GET" && (path == "/" || path == "/index.html") -> {
-                    // an updated page put in the app's files folder wins over the one built into the app
+                    // an updated page put in the app's files folder wins over the one built into the app, but only if
+                    // it's newer than the app: one left there from before an update would hide the update's changes
                     val local = java.io.File(Files.dir, "index.html")
-                    send(out, 200, "text/html; charset=utf-8", if (local.exists()) local.readBytes() else Engine.app.assets.open("index.html").use { it.readBytes() })
+                    val fresh = local.exists() && local.lastModified() > runCatching { Engine.platform.installedAt }.getOrDefault(0L)
+                    if (local.exists() && !fresh && !staleNoted) { staleNoted = true; Engine.note("ignoring an index.html in the files folder older than the app") }
+                    send(out, 200, "text/html; charset=utf-8", if (fresh) local.readBytes() else Engine.app.assets.open("index.html").use { it.readBytes() })
                 }
                 method == "GET" && path == "/remote.apk" -> {
                     val apk = java.io.File(Files.dir, "remote.apk")

@@ -55,6 +55,9 @@ object AndroidPlatform : Platform {
 
     override fun key(name: String) { (Engine.ui as? PlayerActivity)?.key(name) }
 
+    override val installedAt: Long
+        get() = runCatching { Engine.app.packageManager.getPackageInfo(Engine.app.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+
     // the box's volume for the tablet/phone slider; falls back to the player's own volume when the box volume is fixed
     private val am get() = Engine.app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private const val STEPS = 20
