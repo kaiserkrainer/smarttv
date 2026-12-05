@@ -230,7 +230,8 @@
   .fine { color: var(--muted); font-size: 11px; margin-top: 12px; line-height: 1.5; }
 
   /* ---------- the look picker (Settings) ---------- */
-  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  @media (max-width: 560px) { .seg { grid-template-columns: repeat(2, 1fr); } }
   .seg button { border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 10px; padding: 10px 6px; cursor: pointer;
     font: 600 13px/1.2 "Segoe UI", Roboto, sans-serif; display: flex; align-items: center; justify-content: center; gap: 8px; }
   .seg button i { width: 15px; height: 15px; border-radius: 50%; flex: none; border: 1px solid rgba(128, 128, 128, .55); }
@@ -238,6 +239,7 @@
   .seg [data-theme="black"] i { background: linear-gradient(135deg, #111 50%, #c8a45d 50%); }
   .seg [data-theme="white"] i { background: linear-gradient(135deg, #fff 50%, #c8a45d 50%); }
   .seg [data-theme="retro"] i { background: linear-gradient(135deg, #ff2bd6, #ff9a3c 55%, #29f0ff); }
+  .seg [data-theme="freakshake"] i { background: conic-gradient(#ffb3dc, #e3cfff, #c4efff, #fff0c2, #ffb3dc); border-color: #ff6fbf; }
 
   /* ---------- the calm looks: black & gold, white & gold ---------- */
   html[data-theme="black"] {
@@ -319,6 +321,96 @@
   .calm .field a { color: var(--accent-text) !important; }
   .calm .pill.ok { color: var(--good); border-color: var(--good); } .calm .pill.bad { color: var(--bad); border-color: var(--bad); }
   .calm .seg button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+
+  /* ---------- Freakshake: pearlescent pinks, clouds, sprinkles, drips and sticker writing. Far too much, on purpose ---------- */
+  html[data-theme="freakshake"] {
+    --bg: #ffe0f1; --solid: #fff2f9; --line: rgba(255, 255, 255, .95);
+    --surface: linear-gradient(135deg, rgba(255, 214, 238, .93), rgba(236, 216, 255, .93) 35%, rgba(210, 244, 255, .93) 68%, rgba(255, 244, 210, .93));
+    --surface2: rgba(255, 255, 255, .72);
+    --text: #6e1654; --text2: #80346c; --muted: #a85492; --accent: #ff3fa4; --accent-text: #d41c7e; --accent-ink: #fff;
+    --accent-soft: rgba(255, 63, 164, .16); --track: rgba(255, 255, 255, .8); --input: rgba(255, 255, 255, .88); --thumb: #fff;
+    --good: #12a46b; --bad: #e8336d; --shade: rgba(255, 168, 214, .5);
+    --shadow: 0 6px 0 rgba(255, 150, 205, .55), 0 14px 30px rgba(214, 28, 126, .18);
+    --candy: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Comic Sans MS", "Chalkboard SE", casual, "Segoe UI", sans-serif;
+    --sprinkles: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cg stroke-width='5' stroke-linecap='round' opacity='.75'%3E%3Cpath d='M12 18l9 5' stroke='%23ff3fa4'/%3E%3Cpath d='M62 10l-4 9' stroke='%236ecdff'/%3E%3Cpath d='M108 30l10 2' stroke='%23ffcd32'/%3E%3Cpath d='M30 64l3 10' stroke='%2378e1af'/%3E%3Cpath d='M82 58l9-4' stroke='%23b982ff'/%3E%3Cpath d='M128 84l-6 8' stroke='%23ff3fa4'/%3E%3Cpath d='M16 112l10-3' stroke='%23ffcd32'/%3E%3Cpath d='M60 104l6 7' stroke='%236ecdff'/%3E%3Cpath d='M100 124l9 3' stroke='%23b982ff'/%3E%3Cpath d='M138 136l-3-9' stroke='%2378e1af'/%3E%3Ccircle cx='44' cy='36' r='3' fill='%23fff' stroke='none'/%3E%3Ccircle cx='118' cy='56' r='3' fill='%23ff9fd6' stroke='none'/%3E%3Ccircle cx='84' cy='90' r='3' fill='%23fff' stroke='none'/%3E%3C/g%3E%3C/svg%3E");
+  }
+  html[data-theme="freakshake"], html[data-theme="freakshake"] body { background: var(--sprinkles), linear-gradient(120deg, #ffd3ec, #e8d6ff 25%, #cdf3ff 50%, #fff1c9 75%, #ffd3ec);
+    background-size: 150px 150px, 400% 400%; background-attachment: fixed; animation: pearl 16s ease-in-out infinite alternate; }
+  @keyframes pearl { from { background-position: 0 0, 0% 50%; } to { background-position: 150px 75px, 100% 50%; } }
+  /* clouds drifting across, and sweets floating about */
+  html[data-theme="freakshake"] .bg { display: block; background: none; }
+  html[data-theme="freakshake"] .bg .sun, html[data-theme="freakshake"] .bg .floor { display: none; }
+  html[data-theme="freakshake"] .bg::before, html[data-theme="freakshake"] .bg::after { content: ""; position: fixed; width: 260px; height: 130px; pointer-events: none;
+    background: radial-gradient(circle at 80px 80px, #fff 40px, transparent 41px), radial-gradient(circle at 130px 58px, #fff 52px, transparent 53px),
+      radial-gradient(circle at 186px 82px, #fff 38px, transparent 39px), radial-gradient(ellipse 92px 26px at 132px 100px, #fff 98%, transparent 100%);
+    filter: drop-shadow(0 6px 0 rgba(255, 170, 215, .55)); animation: drift 70s linear infinite; }
+  html[data-theme="freakshake"] .bg::before { top: 9%; left: 0; }
+  html[data-theme="freakshake"] .bg::after { top: 58%; left: 0; transform: scale(.7); animation-duration: 95s; animation-delay: -40s; opacity: .9; }
+  @keyframes drift { from { translate: -300px 0; } to { translate: calc(100vw + 40px) 0; } }
+  html[data-theme="freakshake"] .bg .horizon { display: block; inset: 0; height: auto; background: none; box-shadow: none; opacity: .6; }
+  html[data-theme="freakshake"] .bg .horizon::before, html[data-theme="freakshake"] .bg .horizon::after { position: absolute; font-size: 30px; white-space: pre; animation: bob 5s ease-in-out infinite alternate; }
+  html[data-theme="freakshake"] .bg .horizon::before { content: "🍓\A\A\A\A       ✨\A\A\A🍭"; left: 4%; top: 18%; line-height: 1.4; }
+  html[data-theme="freakshake"] .bg .horizon::after { content: "💖\A\A\A    🧁\A\A\A\A🍬\A\A   🌈"; right: 5%; top: 12%; line-height: 1.4; animation-delay: -2.5s; }
+  @keyframes bob { from { transform: translateY(-10px) rotate(-6deg); } to { transform: translateY(10px) rotate(6deg); } }
+  /* frosted cards with whipped cream along the top and drips running down */
+  html[data-theme="freakshake"] .card { background: var(--surface); border: 3px dashed #fff; border-radius: 28px; box-shadow: var(--shadow); padding-top: 26px; }
+  html[data-theme="freakshake"] .card::before { display: block; left: 18px; right: 18px; top: 0; height: 16px; border-radius: 0; box-shadow: none; opacity: 1;
+    background: radial-gradient(circle at 13px 2px, #fff 12px, transparent 13px) 0 0 / 26px 16px repeat-x;
+    filter: drop-shadow(0 3px 0 rgba(255, 170, 215, .7)); }
+  html[data-theme="freakshake"] .card::after { content: ""; position: absolute; right: 30px; top: 0; width: 120px; height: 34px; pointer-events: none; z-index: 2;
+    background: linear-gradient(#fff, #fff) 6px 0 / 9px 20px no-repeat, radial-gradient(circle, #fff 6.5px, transparent 7.5px) 2.5px 13px / 16px 16px no-repeat,
+      linear-gradient(#fff, #fff) 52px 0 / 9px 28px no-repeat, radial-gradient(circle, #fff 6.5px, transparent 7.5px) 48.5px 21px / 16px 16px no-repeat,
+      linear-gradient(#fff, #fff) 100px 0 / 9px 14px no-repeat, radial-gradient(circle, #fff 6.5px, transparent 7.5px) 96.5px 7px / 16px 16px no-repeat;
+    filter: drop-shadow(0 2px 0 rgba(255, 170, 215, .7)); }
+  html[data-theme="freakshake"] .modal .card::after { display: none; }
+  html[data-theme="freakshake"] .label { font: 800 13px/1.1 var(--candy); letter-spacing: .6px; color: var(--accent-text); text-transform: none; }
+  html[data-theme="freakshake"] .label::before { display: inline; content: "🧁"; width: auto; height: auto; background: none; font-size: 15px; }
+  html[data-theme="freakshake"] #upNextCard .label::before { content: "☁️"; } html[data-theme="freakshake"] #prefsCard .label::before { content: "💖"; }
+  html[data-theme="freakshake"] #hlCard .label::before { content: "🌈"; } html[data-theme="freakshake"] #picksCard .label::before { content: "🍭"; }
+  /* sticker writing */
+  html[data-theme="freakshake"] .brand .word, html[data-theme="freakshake"] .now-title, html[data-theme="freakshake"] .modal h2 { font-family: var(--candy); font-weight: 800; font-style: normal; color: #ff3fa4;
+    text-shadow: 0 2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff, 0 -2px 0 #fff, 0 5px 0 #ff9fd6, 0 9px 16px rgba(214, 28, 126, .25); filter: none; }
+  html[data-theme="freakshake"] .now-title { font-size: 27px; line-height: 1.2; }
+  html[data-theme="freakshake"] .brand .word::after { content: " ✨🍓"; text-shadow: none; }
+  html[data-theme="freakshake"] .brand .mark { color: #ff3fa4; filter: drop-shadow(0 2px 0 #fff) drop-shadow(0 4px 0 #ff9fd6); animation: wobble 2.4s ease-in-out infinite; }
+  @keyframes wobble { 0%, 100% { transform: rotate(-8deg) scale(1); } 50% { transform: rotate(8deg) scale(1.12); } }
+  html[data-theme="freakshake"] .now-sub { font-family: var(--candy); font-weight: 700; }
+  html[data-theme="freakshake"] .newtag { background: linear-gradient(90deg, #ff3fa4, #a24dff, #2fb7ff); border: 2px solid #fff; border-radius: 12px; color: #fff; }
+  html[data-theme="freakshake"] .newtag::before { content: "✨ "; } html[data-theme="freakshake"] .newtag::after { content: " ✨"; }
+  html[data-theme="freakshake"] .poster, html[data-theme="freakshake"] .thumb { border: 3px solid #fff; border-radius: 14px; box-shadow: 0 4px 0 #ffb0d9; }
+  /* a candy-cane progress bar that crawls along */
+  html[data-theme="freakshake"] .bar { height: 12px; border-radius: 99px; background: rgba(255, 255, 255, .8); box-shadow: inset 0 0 0 2px #fff, 0 3px 0 #ffb0d9; }
+  html[data-theme="freakshake"] .bar > i { background: repeating-linear-gradient(-45deg, #ff3fa4 0 9px, #fff 9px 16px); background-size: 45px 100%; border-radius: 99px;
+    box-shadow: none; animation: stripes 1.1s linear infinite; }
+  html[data-theme="freakshake"] .setup .bar > i { animation: suslide 1.6s ease-in-out infinite, stripes 1.1s linear infinite; }
+  @keyframes stripes { to { background-position: 45px 0; } }
+  /* bubbly buttons that squish */
+  html[data-theme="freakshake"] .big { font-family: var(--candy); background: linear-gradient(180deg, #fff, #ffe1f1); border: 3px solid #fff; border-radius: 999px; color: var(--accent-text);
+    box-shadow: 0 5px 0 #ffb0d9; font-weight: 800; transition: transform .08s, box-shadow .08s; }
+  html[data-theme="freakshake"] .big:active { transform: translateY(4px) scale(.96); box-shadow: 0 1px 0 #ffb0d9; }
+  html[data-theme="freakshake"] .big.primary { background: linear-gradient(180deg, #ff8acb, #ff3fa4 60%, #e8288f); color: #fff; text-shadow: 0 1px 0 #c0146f;
+    box-shadow: 0 5px 0 #c0146f, inset 0 4px 0 rgba(255, 255, 255, .45); }
+  html[data-theme="freakshake"] .big.like { color: #12a46b; } html[data-theme="freakshake"] .big.never { color: #e8336d; }
+  html[data-theme="freakshake"] .chip, html[data-theme="freakshake"] .pchip { border: 2px solid #fff; background: rgba(255, 255, 255, .62); color: var(--text2); border-radius: 999px; }
+  html[data-theme="freakshake"] .chip.hot { background: linear-gradient(90deg, #ffc6e6, #e3d0ff); color: var(--accent-text); border-color: #fff; }
+  html[data-theme="freakshake"] .icon-btn, html[data-theme="freakshake"] .vol-btn { background: #fff; border: 2px solid #ffc0e2; color: #ff3fa4; border-radius: 50%; box-shadow: 0 4px 0 #ffb0d9; }
+  html[data-theme="freakshake"] .cc-btn.on { background: #ff3fa4; color: #fff; border-color: #fff; }
+  html[data-theme="freakshake"] .clock { background: #fff; color: #ff3fa4; padding: 6px 12px; border-radius: 999px; font: 800 15px/1 var(--candy); box-shadow: 0 3px 0 #ffb0d9; }
+  html[data-theme="freakshake"] .clock::before { content: "♡ "; } html[data-theme="freakshake"] .clock::after { content: " ♡"; }
+  html[data-theme="freakshake"] .tile { background: rgba(255, 255, 255, .66); border: 2px dashed #fff; border-radius: 18px; }
+  html[data-theme="freakshake"] .tile .at, html[data-theme="freakshake"] .pick .n, html[data-theme="freakshake"] .hl .k { font-family: var(--candy); font-weight: 800; color: #ff3fa4; }
+  html[data-theme="freakshake"] .pick { border-radius: 18px; }
+  html[data-theme="freakshake"] .pick:first-child { background: linear-gradient(90deg, rgba(255, 110, 190, .3), rgba(185, 140, 255, .15) 70%, transparent); }
+  html[data-theme="freakshake"] .toast { background: linear-gradient(90deg, #fff, #ffd0ea, #e8d6ff); border: 3px dashed #ff3fa4; border-radius: 999px; color: var(--text);
+    font-family: var(--candy); font-weight: 700; box-shadow: 0 6px 0 #ffb0d9; }
+  html[data-theme="freakshake"] .toast::before { content: "🍬 "; }
+  html[data-theme="freakshake"] .vhs { font-family: var(--candy); font-weight: 800; background: #fff; color: #ff3fa4; border: 3px dashed #ff9fd6; box-shadow: 0 6px 0 #ffb0d9;
+    animation: wobble 1.2s ease-in-out infinite; }
+  html[data-theme="freakshake"] .vhs::before { content: "🍦 "; } html[data-theme="freakshake"] .vhs::after { content: "… 🍦"; }
+  html[data-theme="freakshake"] .padd input, html[data-theme="freakshake"] .field input, html[data-theme="freakshake"] .field select { border: 2px solid #fff; border-radius: 14px; }
+  html[data-theme="freakshake"] .seg button { border-radius: 999px; }
+  html[data-theme="freakshake"] .seg button.on { border: 2px dashed #ff3fa4; background: rgba(255, 255, 255, .7); }
+  html[data-theme="freakshake"] ::-webkit-scrollbar-thumb { background: #ff9fd6; border-radius: 99px; }
   @media (max-width: 560px) { .brand .word { font-size: 17px; } .brand .mark { width: 26px; height: 26px; } }
 
   /* ---------- first-run setup (the product edition) ---------- */
@@ -427,7 +519,7 @@
       <path d="M36.2 71.1A18 18 0 0 1 36.2 47.9M63.8 47.9A18 18 0 0 1 63.8 71.1"/></svg><span class="word">Smart Channel</span></div>
     <div id="setupForm">
       <h2 id="suTitle">Set up Smart Channel</h2>
-      <p class="lead">Three quick steps. What you enter stays on your TV box.</p>
+      <p class="lead" id="suLead">Three quick steps. What you enter stays on your TV box.</p>
       <div class="help bad" id="suFail" hidden>Couldn't load any channels with these details. Check them and try again.</div>
       <section class="step"><div class="step-n">1</div><div>
         <h3>Your TV service</h3>
@@ -483,6 +575,7 @@
       <button data-theme="black"><i></i>Black &amp; gold</button>
       <button data-theme="white"><i></i>White &amp; gold</button>
       <button data-theme="retro"><i></i>Retro 80s</button>
+      <button data-theme="freakshake"><i></i>Freakshake</button>
     </div>
     <div class="help">Changes the TV, this app, the phone app and the PC app.</div></div>
   <div class="empty" style="padding:0">Keys are stored on the TV box only. Leave a box empty to keep what's saved.</div>
@@ -521,13 +614,13 @@ const ICON = {
 };
 let state = null, busy = false;
 
-// ---- the look: black & gold, white & gold, or retro 80s (kept on the box, so the TV and every app match) ----
+// ---- the look: black & gold, white & gold, retro 80s or Freakshake (kept on the box, so the TV and every app match) ----
 function applyTheme(t) {
-  if (!["black", "white", "retro"].includes(t)) t = "black";
+  if (!["black", "white", "retro", "freakshake"].includes(t)) t = "black";
   const h = document.documentElement;
   h.dataset.theme = t; h.classList.toggle("calm", t !== "retro");
   try { localStorage.setItem("theme", t); } catch (e) {}
-  document.querySelector('meta[name="theme-color"]').content = t === "white" ? "#f6f4ef" : t === "black" ? "#0c0c0d" : "#0a0124";
+  document.querySelector('meta[name="theme-color"]').content = t === "white" ? "#f6f4ef" : t === "black" ? "#0c0c0d" : t === "freakshake" ? "#ffc9e7" : "#0a0124";
   document.querySelectorAll("#themeSeg button").forEach(b => b.classList.toggle("on", b.dataset.theme === t));
   try { if (window.SmartChannelApp) window.SmartChannelApp.setTheme(t); } catch (e) {}   // the phone app's status bar
 }
@@ -744,7 +837,8 @@ function showSetup(su, serviceOnly) {
   $("setupForm").hidden = !form; $("setupLoading").hidden = form;
   $("suFail").hidden = !failed || suEditing;
   if (!form) $("suProgress").textContent = (su.progress ? "Now: " + su.progress.replace(/^\S+\s/, "") + ". " : "") +
-    "This takes a minute or two. The TV starts playing by itself when it's ready.";
+    "This takes a minute or two. " + (su.device === "computer" ? "It starts playing" : "The TV starts playing") + " by itself when it's ready.";
+  $("suLead").textContent = "Three quick steps. What you enter stays on your " + (su.device || "TV box") + ".";
 }
 function hideSetup() { setupShown = false; $("setup").hidden = true; document.body.classList.remove("in-setup"); }
 

@@ -7,7 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.view.View
 
-/** The colours of one look on the TV screen: black and gold (the default), white and gold, or the original 80s. */
+/** The colours of one look on the TV screen: black and gold (the default), white and gold, the original 80s, or Freakshake. */
 class Look(
     val id: String,
     val panel: Int, val panelStroke: Int,
@@ -18,6 +18,7 @@ class Look(
     val track: Int, val keyBg: Int, val keyStroke: Int, val selBg: Int,
 ) {
     val retro get() = id == "retro"
+    val candy get() = id == "freakshake"
 
     companion object {
         private fun rgb(r: Int, g: Int, b: Int) = Color.rgb(r, g, b)
@@ -38,7 +39,13 @@ class Look(
             accent = rgb(255, 43, 214), accentText = rgb(41, 240, 255), accentInk = Color.WHITE,
             track = argb(40, 255, 255, 255), keyBg = argb(90, 255, 255, 255), keyStroke = argb(160, 255, 255, 255), selBg = argb(150, 255, 43, 214))
 
-        fun current(): Look = when (Settings.theme()) { "white" -> WHITE; "retro" -> RETRO; else -> BLACK }
+        /** Freakshake: pearly pinks with raspberry writing (its card, clouds and sprinkles are drawn in Candy.kt). */
+        val CANDY = Look("freakshake", panel = argb(242, 255, 222, 241), panelStroke = Color.WHITE,
+            text = rgb(110, 22, 84), text2 = rgb(128, 52, 108), muted = rgb(168, 84, 146),
+            accent = rgb(255, 63, 164), accentText = rgb(212, 28, 126), accentInk = Color.WHITE,
+            track = argb(160, 255, 255, 255), keyBg = argb(225, 255, 255, 255), keyStroke = rgb(255, 128, 196), selBg = argb(210, 255, 128, 196))
+
+        fun current(): Look = when (Settings.theme()) { "white" -> WHITE; "retro" -> RETRO; "freakshake" -> CANDY; else -> BLACK }
     }
 }
 

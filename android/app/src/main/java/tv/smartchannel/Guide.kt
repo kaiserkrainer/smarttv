@@ -2,11 +2,11 @@ package tv.smartchannel
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import android.text.Html
+import android.util.JsonReader
+import android.util.JsonToken
 import android.util.Log
 import android.util.Xml
-import org.json.JSONArray
-import org.json.JSONObject
-import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
@@ -15,6 +15,9 @@ import java.time.LocalDateTime
 import java.util.Locale
 import java.util.TimeZone
 import java.util.regex.Pattern
+import org.json.JSONArray
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
 
 /** Sorts provider channels into buckets (port of pool.py). */
 object Pool {
@@ -218,7 +221,7 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
             w.delete("channels", null, null)
             var kept = 0; var total = 0
             // read the 19 MB list one channel at a time; loading it whole runs the box out of memory
-            android.util.JsonReader(File(dir, "get_live_streams.json").bufferedReader()).use { jr ->
+            JsonReader(File(dir, "get_live_streams.json").bufferedReader()).use { jr ->
                 jr.beginArray()
                 while (jr.hasNext()) {
                     total++
@@ -226,11 +229,11 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
                     jr.beginObject()
                     while (jr.hasNext()) {
                         val k = jr.nextName()
-                        if (jr.peek() == android.util.JsonToken.NULL) { jr.nextNull(); continue }
+                        if (jr.peek() == JsonToken.NULL) { jr.nextNull(); continue }
                         when {
                             k !in WANTED_FIELDS -> jr.skipValue()
-                            jr.peek() == android.util.JsonToken.BOOLEAN -> s[k] = jr.nextBoolean().toString()
-                            jr.peek() == android.util.JsonToken.STRING || jr.peek() == android.util.JsonToken.NUMBER -> s[k] = jr.nextString()
+                            jr.peek() == JsonToken.BOOLEAN -> s[k] = jr.nextBoolean().toString()
+                            jr.peek() == JsonToken.STRING || jr.peek() == JsonToken.NUMBER -> s[k] = jr.nextString()
                             else -> jr.skipValue()
                         }
                     }
@@ -372,7 +375,7 @@ class LtGuide(private val db: Db, private val log: (String) -> Unit) {
         }
     }
 
-    private fun unescape(s: String) = android.text.Html.fromHtml(s, android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim()
+    private fun unescape(s: String) = Html.fromHtml(s, Html.FROM_HTML_MODE_LEGACY).toString().trim()
     private fun field(block: String, label: String): String =
         Regex(Regex.escape(label) + "\\s*</span>\\s*<span class=\"b-font\">\\s*([^<]*)").find(block)?.let { unescape(it.groupValues[1]) } ?: ""
 

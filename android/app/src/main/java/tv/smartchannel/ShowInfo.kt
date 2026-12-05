@@ -2,12 +2,13 @@ package tv.smartchannel
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import android.text.Html
 import android.util.Log
-import org.json.JSONArray
-import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.OffsetDateTime
 import java.util.concurrent.LinkedBlockingDeque
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Show details and artwork from TVmaze (free, no account): poster, summary, premiere year, genres, rating, and
@@ -147,7 +148,7 @@ object ShowInfo {
         val rating = full.optJSONObject("rating")?.optDouble("average", 0.0)?.takeIf { !it.isNaN() } ?: 0.0
         val genres = full.optJSONArray("genres")?.strings() ?: emptyList()
         val type = full.optString("type")
-        val summary = android.text.Html.fromHtml(full.optString("summary"), android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim()
+        val summary = Html.fromHtml(full.optString("summary"), Html.FROM_HTML_MODE_LEGACY).toString().trim()
         w.insertWithOnConflict("show_info", null, ContentValues().apply {
             put("title_key", tk); put("found", 1); put("fetched", T.now()); put("name", full.optString("name")); put("year", year)
             put("rating", rating); put("genres", genres.joinToString(",")); put("type", type)

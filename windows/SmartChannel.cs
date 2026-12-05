@@ -36,6 +36,8 @@ namespace SmartChannel
         {
             // used by build.ps1: the Windows icon and the page's favicon
             if (args.Length == 3 && args[0] == "--make-icon") { Art.WriteIcon(args[1]); File.WriteAllBytes(args[2], Art.Png(64)); return; }
+            // the computer player's icons (android/desktop/icons): a square PNG of any size
+            if (args.Length == 3 && args[0] == "--make-png") { File.WriteAllBytes(args[2], Art.Png(int.Parse(args[1]))); return; }
             // the Android launcher icon (192x192) and TV banner (320x180)
             if (args.Length == 3 && args[0] == "--make-android-art") { File.WriteAllBytes(args[1], Art.Png(192)); Art.WriteTvBanner(args[2]); return; }
             try { SetProcessDPIAware(); } catch { }
@@ -43,7 +45,7 @@ namespace SmartChannel
             Application.SetCompatibleTextRenderingDefault(false);
             // run by Settings > Apps > Smart Channel > Uninstall (see Setup.cs)
             if (args.Length >= 1 && args[0] == "--uninstall") { Uninstaller.Run(args.Contains("--quiet")); return; }
-            // --snapshot <png> [busy|failed] [black|white|retro]: a picture of the window, for checking the design
+            // --snapshot <png> [busy|failed] [black|white|retro|freakshake]: a picture of the window, for checking the design
             if (args.Length >= 2 && args[0] == "--snapshot") { Splash.Snapshot(args[1], args.Length > 2 ? args[2] : "busy", args.Length > 3 ? args[3] : null); return; }
             string box = null;
             for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--box") box = args[i + 1];
@@ -90,7 +92,7 @@ namespace SmartChannel
     static class Box
     {
         public const int Port = 8765;
-        static readonly string[] Themes = { "black", "white", "retro" };
+        static readonly string[] Themes = { "black", "white", "retro", "freakshake" };
 
         static string Folder { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Smart Channel"); } }
 
@@ -218,6 +220,11 @@ namespace SmartChannel
 
         public static Palette For(string theme)
         {
+            // Freakshake: bubblegum pink on pearly pastels (the splash adds sprinkles and clouds)
+            if (theme == "freakshake") return new Palette {
+                Back = Color.FromArgb(255, 224, 241), Text = Color.FromArgb(110, 22, 84), Muted = Color.FromArgb(168, 84, 146),
+                Gold = Color.FromArgb(255, 63, 164), GoldText = Color.FromArgb(212, 28, 126), Line = Color.FromArgb(200, 255, 255, 255),
+                Field = Color.White, Surface = Color.FromArgb(255, 240, 248), Ink = Color.White };
             if (theme == "white") return new Palette {
                 Back = Color.FromArgb(248, 246, 241), Text = Color.FromArgb(27, 26, 23), Muted = Color.FromArgb(130, 125, 114),
                 Gold = Color.FromArgb(200, 164, 93), GoldText = Color.FromArgb(138, 106, 44), Line = Color.FromArgb(28, 0, 0, 0),
@@ -243,7 +250,7 @@ namespace SmartChannel
         readonly float k;
         readonly string forced;
         readonly string theme;
-        readonly bool retro;
+        readonly bool retro, candy;
         readonly Palette pal;
         readonly Timer anim = new Timer { Interval = 33 };
         readonly TextBox address = new TextBox();
@@ -259,6 +266,7 @@ namespace SmartChannel
             this.forced = forced;
             theme = themeOverride ?? Box.Theme();
             retro = theme == "retro";
+            candy = theme == "freakshake";
             pal = Palette.For(theme);
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) k = g.DpiX / 96f;
             Text = "Smart Channel";
@@ -411,13 +419,16 @@ namespace SmartChannel
         /// <summary>Black and gold, or white and gold: the logo, the name, and one line of status.</summary>
         void PaintCalm(Graphics g)
         {
-            using (var b = new SolidBrush(pal.Back)) g.FillRectangle(b, 0, 0, W, H);
+            if (candy) PaintCandySky(g);
+            else using (var b = new SolidBrush(pal.Back)) g.FillRectangle(b, 0, 0, W, H);
             float logo = 64;
             Art.Logo(g, (W - logo) / 2, busy ? 46 : 30, logo, pal.Gold, 1);
-            using (var f = new Font("Segoe UI Semibold", 26f, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var fmt = new StringFormat { Alignment = StringAlignment.Center })
-            using (var b = new SolidBrush(pal.Text))
-                g.DrawString("Smart Channel", f, b, new RectangleF(0, busy ? 122 : 104, W, 40), fmt);
+            if (candy) Sticker(g, "Smart Channel", new RectangleF(0, busy ? 118 : 100, W, 44));
+            else
+                using (var f = new Font("Segoe UI Semibold", 26f, FontStyle.Regular, GraphicsUnit.Pixel))
+                using (var fmt = new StringFormat { Alignment = StringAlignment.Center })
+                using (var b = new SolidBrush(pal.Text))
+                    g.DrawString("Smart Channel", f, b, new RectangleF(0, busy ? 122 : 104, W, 40), fmt);
 
             var words = busy ? new RectangleF(40, 172, 400, 24) : new RectangleF(40, 150, 400, 80);
             using (var f = new Font("Segoe UI", 14f, FontStyle.Regular, GraphicsUnit.Pixel))
@@ -435,6 +446,61 @@ namespace SmartChannel
             }
             using (var pen = new Pen(pal.Muted, 1.4f))
             { g.DrawLine(pen, W - 27, 15, W - 15, 27); g.DrawLine(pen, W - 15, 15, W - 27, 27); }
+        }
+
+        /// <summary>Freakshake: a pearly pastel sky, sprinkles everywhere and clouds drifting by.</summary>
+        void PaintCandySky(Graphics g)
+        {
+            using (var b = new LinearGradientBrush(new RectangleF(0, 0, W, H), Color.White, Color.White, 30f))
+            {
+                b.InterpolationColors = new ColorBlend {
+                    Colors = new[] { Color.FromArgb(255, 211, 236), Color.FromArgb(232, 214, 255), Color.FromArgb(205, 243, 255), Color.FromArgb(255, 241, 201) },
+                    Positions = new[] { 0f, .35f, .7f, 1f } };
+                g.FillRectangle(b, 0, 0, W, H);
+            }
+            var rnd = new Random(7);
+            Color[] sprinkles = { Color.FromArgb(255, 63, 164), Color.FromArgb(110, 205, 255), Color.FromArgb(255, 205, 50),
+                Color.FromArgb(120, 225, 175), Color.FromArgb(185, 130, 255), Color.White };
+            for (int i = 0; i < 70; i++)
+            {
+                float x = rnd.Next(0, (int)W), y = rnd.Next(0, (int)H);
+                double a = rnd.NextDouble() * Math.PI;
+                using (var pen = new Pen(Color.FromArgb(170, sprinkles[rnd.Next(sprinkles.Length)]), 4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    g.DrawLine(pen, x, y, x + (float)Math.Cos(a) * 8, y + (float)Math.Sin(a) * 8);
+            }
+            float drift = still ? 0.3f : (Environment.TickCount & int.MaxValue) % 40000 / 40000f;     // one crossing every 40 s
+            Cloud(g, -110 + drift * (W + 160), 22, 1f);
+            Cloud(g, -110 + ((drift + 0.55f) % 1f) * (W + 160), 236, 0.7f);
+        }
+
+        static void Cloud(Graphics g, float x, float y, float s)
+        {
+            using (var shade = new SolidBrush(Color.FromArgb(150, 255, 160, 210)))
+            using (var white = new SolidBrush(Color.White))
+                foreach (var b in new[] { shade, white })
+                {
+                    float dy = b == shade ? 4 * s : 0;
+                    g.FillEllipse(b, x, y + 18 * s + dy, 46 * s, 34 * s);
+                    g.FillEllipse(b, x + 24 * s, y + dy, 54 * s, 50 * s);
+                    g.FillEllipse(b, x + 60 * s, y + 16 * s + dy, 42 * s, 36 * s);
+                    g.FillEllipse(b, x + 14 * s, y + 28 * s + dy, 76 * s, 26 * s);
+                }
+        }
+
+        /// <summary>Bubblegum sticker lettering: pink, with a fat white outline and a pink shadow below.</summary>
+        static void Sticker(Graphics g, string text, RectangleF box)
+        {
+            using (var fam = new FontFamily("Comic Sans MS"))
+            using (var fmt = new StringFormat { Alignment = StringAlignment.Center })
+            using (var path = new GraphicsPath())
+            {
+                path.AddString(text, fam, (int)FontStyle.Bold, 30f, box, fmt);
+                using (var m = new Matrix()) { m.Translate(0, 4); path.Transform(m); }
+                using (var shadow = new Pen(Color.FromArgb(255, 159, 214), 8f) { LineJoin = LineJoin.Round }) g.DrawPath(shadow, path);
+                using (var m = new Matrix()) { m.Translate(0, -4); path.Transform(m); }
+                using (var outline = new Pen(Color.White, 7f) { LineJoin = LineJoin.Round }) g.DrawPath(outline, path);
+                using (var fill = new LinearGradientBrush(box, Color.FromArgb(255, 63, 164), Color.FromArgb(162, 77, 255), 0f)) g.FillPath(fill, path);
+            }
         }
 
         /// <summary>The original 80s look: a sunset over a neon grid.</summary>

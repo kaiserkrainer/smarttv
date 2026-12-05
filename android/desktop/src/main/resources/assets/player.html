@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Channel</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none' stroke='%23c8a45d' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M50 31 32 10M50 31 68 10'/%3E%3Crect x='10' y='31' width='80' height='57' rx='11'/%3E%3Ccircle cx='50' cy='59.5' r='7' fill='%23c8a45d' stroke='none'/%3E%3Cpath d='M36.2 71.1A18 18 0 0 1 36.2 47.9M63.8 47.9A18 18 0 0 1 63.8 71.1'/%3E%3C/svg%3E">
+<style>
+  /* Sizes are the TV screen's, scaled to the window: 1 u = one TV "dp" (the TV screen is 960 x 540 of them). */
+  :root {
+    --u: min(calc(100vh / 540), calc(100vw / 960));
+    --gap: calc(40 * var(--u)); --edge: calc(10 * var(--u));
+    --font: "Segoe UI", Roboto, system-ui, -apple-system, "Helvetica Neue", sans-serif;
+    /* black and gold (the default) */
+    --panel: rgba(17, 17, 18, .933); --panel-half: rgba(17, 17, 18, .467); --stroke: rgba(255, 255, 255, .141);
+    --text: #f2efe8; --text2: #cdc8be; --muted: #8e897f;
+    --accent: #c8a45d; --accent-text: #d9b66e; --accent-ink: #141414;
+    --track: rgba(255, 255, 255, .18); --key-bg: rgba(255, 255, 255, .1); --key-stroke: rgba(255, 255, 255, .275); --sel-bg: rgba(200, 164, 93, .17);
+    --screen: #0e0e0f;
+  }
+  body.white {
+    --panel: rgba(250, 249, 246, .965); --panel-half: rgba(250, 249, 246, .48); --stroke: rgba(0, 0, 0, .1);
+    --text: #1b1a17; --text2: #44413b; --muted: #7d786e;
+    --accent: #c8a45d; --accent-text: #8a6a2c; --accent-ink: #1b1a17;
+    --track: rgba(0, 0, 0, .1); --key-bg: rgba(0, 0, 0, .047); --key-stroke: rgba(0, 0, 0, .22); --sel-bg: rgba(200, 164, 93, .157);
+    --screen: #f6f4ef;
+  }
+  body.retro {
+    --panel: rgba(16, 5, 40, .92); --panel-half: rgba(16, 5, 40, .6); --stroke: rgba(255, 43, 214, .55);
+    --text: #fff; --text2: #e6defa; --muted: #b9acdc;
+    --accent: #ff2bd6; --accent-text: #29f0ff; --accent-ink: #fff;
+    --track: rgba(255, 255, 255, .157); --key-bg: rgba(255, 255, 255, .35); --key-stroke: rgba(255, 255, 255, .63); --sel-bg: rgba(255, 43, 214, .59);
+    --screen: #0a0220;
+  }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: var(--font); color: var(--text); user-select: none; }
+  body.idle, body.idle * { cursor: none !important; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  video::cue { font-family: var(--font); font-size: calc(22 * var(--u)); background: rgba(0, 0, 0, .7); }
+  .clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+  .logo { color: var(--accent); flex: none; }
+
+  /* ---------- the banner ---------- */
+  #banner {
+    position: fixed; left: var(--gap); right: var(--gap); bottom: var(--edge); box-sizing: border-box; overflow: hidden;
+    max-height: calc(40vh - var(--edge)); display: flex; flex-direction: column;
+    padding: calc(14 * var(--u)) calc(22 * var(--u)); border-radius: calc(18 * var(--u)); border: 1px solid var(--stroke);
+    background: linear-gradient(to top, var(--panel), var(--panel-half)); box-shadow: 0 calc(3 * var(--u)) calc(14 * var(--u)) rgba(0, 0, 0, .35);
+    opacity: 0; transform: translateY(calc(40 * var(--u))); transition: opacity .38s, transform .38s; pointer-events: none;
+  }
+  #banner.up { opacity: 1; transform: none; pointer-events: auto; }
+  #banner.going { transition: opacity .45s, transform .45s; transform: translateY(calc(30 * var(--u))); }
+  #banner.full { top: var(--edge); max-height: none; }
+  .neon { display: none; }
+  .row { display: flex; align-items: center; flex: 1; min-height: 0; }
+  #banner.full .row { align-items: flex-start; }
+  #poster { width: calc(80 * var(--u)); height: calc(118 * var(--u)); object-fit: cover; border-radius: calc(8 * var(--u)); margin-right: calc(20 * var(--u));
+    background: rgba(0, 0, 0, .47); box-shadow: 0 calc(1 * var(--u)) calc(4 * var(--u)) rgba(0, 0, 0, .3); flex: none; display: none; opacity: 0; transition: opacity .4s; }
+  #poster.on { display: block; } #poster.shown { opacity: 1; }
+  #banner.full #poster { width: calc(118 * var(--u)); height: calc(174 * var(--u)); margin-right: calc(26 * var(--u)); }
+  .col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #banner.full .col { align-self: stretch; }
+  .top { display: flex; align-items: center; }
+  .top .logo { width: calc(24 * var(--u)); height: calc(24 * var(--u)); margin-right: calc(12 * var(--u)); }
+  .smart { display: none; }
+  #title { flex: 1; min-width: 0; font-size: calc(24 * var(--u)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .clock { font-size: calc(20 * var(--u)); font-weight: 300; color: var(--muted); font-variant-numeric: tabular-nums; margin-left: calc(12 * var(--u)); }
+  #newtag { align-self: flex-start; margin-top: calc(4 * var(--u)); font-size: calc(10 * var(--u)); letter-spacing: .18em; font-weight: 700;
+    padding: calc(2 * var(--u)) calc(7 * var(--u)); border-radius: calc(5 * var(--u)); background: var(--accent); color: var(--accent-ink); display: none; }
+  #sub { margin-top: calc(2 * var(--u)); font-size: calc(14 * var(--u)); color: var(--accent-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #summary, #episode { font-size: calc(14 * var(--u)); color: var(--text2); line-height: 1.35; }
+  #summary { margin-top: calc(3 * var(--u)); } #episode { margin-top: calc(6 * var(--u)); }
+  .spacer { flex: 0 0 0; } #banner.full .spacer { flex: 1 1 0; }
+  .bar { margin-top: calc(8 * var(--u)); height: calc(4 * var(--u)); border-radius: 99px; background: var(--track); overflow: hidden; flex: none; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 99px; }
+  .pair { display: flex; margin-top: calc(8 * var(--u)); font-size: calc(14 * var(--u)); line-height: 1.35; }
+  .pair > * { flex: 1 1 0; min-width: 0; }
+  .pair > * + * { margin-left: calc(20 * var(--u)); }
+  #chBox { margin-top: calc(4 * var(--u)); }
+  #banner.full .pair { flex-direction: column; }
+  #banner.full .pair > * { flex: none; }
+  #banner.full .pair > * + * { margin-left: 0; margin-top: calc(6 * var(--u)); }
+  .line { display: flex; }
+  .lbl { color: var(--muted); margin-right: calc(8 * var(--u)); flex: none; }
+  .txt { flex: 1; min-width: 0; white-space: pre-line; }
+  #why { color: var(--muted); }
+  .hide { visibility: hidden; }
+  #actions { display: none; margin-top: calc(12 * var(--u)); }
+  #banner.full #actions { display: flex; }
+  #actions button { font: 600 calc(14 * var(--u)) var(--font); padding: calc(7 * var(--u)) calc(14 * var(--u)); margin-right: calc(10 * var(--u));
+    border-radius: calc(8 * var(--u)); border: 1px solid var(--key-stroke); background: var(--key-bg); color: var(--text); cursor: pointer; outline: none; }
+  #actions button.sel { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  #legend { display: flex; align-items: center; margin-top: calc(8 * var(--u)); font-size: calc(13 * var(--u)); color: var(--text2); white-space: nowrap; }
+  #banner.full #legend { display: none; }
+  .key { font-size: calc(11 * var(--u)); font-weight: 700; color: var(--text); padding: calc(2 * var(--u)) calc(7 * var(--u));
+    border-radius: calc(6 * var(--u)); background: var(--key-bg); border: 1px solid var(--key-stroke); }
+  .klbl { padding: 0 calc(16 * var(--u)) 0 calc(6 * var(--u)); }
+
+  /* ---------- "also on now" (skip order) ---------- */
+  #list { position: fixed; top: var(--edge); bottom: var(--edge); right: var(--edge); width: calc(470 * var(--u)); box-sizing: border-box;
+    padding: calc(22 * var(--u)); border-radius: calc(18 * var(--u)); border: 1px solid var(--stroke);
+    background: linear-gradient(to top, var(--panel), var(--panel-half)); display: flex; flex-direction: column; overflow: hidden;
+    opacity: 0; transform: translateX(calc(60 * var(--u))); transition: opacity .3s, transform .3s; pointer-events: none; }
+  #list.up { opacity: 1; transform: none; pointer-events: auto; }
+  .lhead { display: flex; align-items: center; }
+  .lhead h2 { flex: 1; margin: 0; font-size: calc(19 * var(--u)); font-weight: 600; }
+  .lhint { font-size: calc(12 * var(--u)); color: var(--muted); padding: calc(4 * var(--u)) 0 calc(10 * var(--u)); }
+  .lrow { display: flex; align-items: center; padding: calc(9 * var(--u)) calc(12 * var(--u)); border-radius: calc(10 * var(--u)); border: 1px solid transparent; cursor: pointer; }
+  .lrow.sel { background: var(--sel-bg); border-color: var(--accent); }
+  .lrow .n { min-width: calc(34 * var(--u)); font-size: calc(20 * var(--u)); font-weight: 600; color: var(--accent-text); }
+  .lrow .c { padding-left: calc(10 * var(--u)); min-width: 0; }
+  .lrow .t { font-size: calc(18 * var(--u)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lrow .m { font-size: calc(13 * var(--u)); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lempty { color: var(--muted); font-size: calc(15 * var(--u)); padding: calc(12 * var(--u)); }
+
+  /* ---------- toast, "switching", screens ---------- */
+  #toast { position: fixed; top: calc(36 * var(--u)); left: 50%; transform: translate(-50%, calc(-16 * var(--u))); opacity: 0; max-width: 80vw; text-align: center;
+    font-size: calc(18 * var(--u)); padding: calc(12 * var(--u)) calc(22 * var(--u)); border-radius: calc(30 * var(--u));
+    background: var(--panel); border: 1px solid var(--stroke); transition: opacity .25s, transform .25s; pointer-events: none; z-index: 9; }
+  #toast.up { opacity: 1; transform: translate(-50%, 0); }
+  #switching { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; z-index: 2;
+    font: 600 calc(20 * var(--u)) var(--font); padding: calc(12 * var(--u)) calc(26 * var(--u)); border-radius: calc(28 * var(--u));
+    background: var(--panel); border: 1px solid var(--stroke); animation: pulse .9s ease-in-out infinite alternate; }
+  @keyframes pulse { from { opacity: .7; } to { opacity: 1; } }
+  .screen { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    background: var(--screen); color: var(--text); z-index: 5; padding: calc(20 * var(--u)); box-sizing: border-box; }
+  .screen.on { display: flex; }
+  .screen .logo { width: calc(56 * var(--u)); height: calc(56 * var(--u)); margin-bottom: calc(12 * var(--u)); }
+  .screen h1 { font-size: calc(30 * var(--u)); font-weight: 600; margin: 0; }
+  .screen p { font-size: calc(17 * var(--u)); color: var(--text2); margin: calc(10 * var(--u)) 0 calc(18 * var(--u)); }
+  .screen .btns button { font: 600 calc(16 * var(--u)) var(--font); padding: calc(10 * var(--u)) calc(22 * var(--u)); margin: 0 calc(6 * var(--u));
+    border-radius: calc(10 * var(--u)); border: 1px solid var(--key-stroke); background: var(--key-bg); color: var(--text); cursor: pointer; outline: none; }
+  .screen .btns button.sel { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .screen .hint { margin-top: calc(14 * var(--u)); font-size: calc(13 * var(--u)); color: var(--muted); }
+  #setup { padding: 0; } #setup iframe, #app iframe { border: 0; width: 100%; height: 100%; background: var(--screen); }
+  #app { position: fixed; top: var(--edge); bottom: var(--edge); right: var(--edge); width: min(calc(520 * var(--u)), calc(100vw - 2 * var(--edge)));
+    border-radius: calc(18 * var(--u)); overflow: hidden; border: 1px solid var(--stroke); background: var(--screen); display: none; flex-direction: column; z-index: 6; }
+  #app.on { display: flex; }
+  #app .ahead { display: flex; align-items: center; padding: calc(8 * var(--u)) calc(12 * var(--u)); background: var(--panel); font-size: calc(14 * var(--u)); color: var(--muted); }
+  #app .ahead span { flex: 1; }
+  #app .ahead button { font: 600 calc(13 * var(--u)) var(--font); padding: calc(5 * var(--u)) calc(12 * var(--u)); border-radius: calc(8 * var(--u));
+    border: 1px solid var(--key-stroke); background: var(--key-bg); color: var(--text); cursor: pointer; }
+  #app iframe { flex: 1; }
+  #gear { position: fixed; top: calc(12 * var(--u)); right: calc(12 * var(--u)); width: calc(34 * var(--u)); height: calc(34 * var(--u)); border-radius: 50%;
+    border: 1px solid var(--stroke); background: var(--panel); color: var(--text); cursor: pointer; opacity: 0; transition: opacity .3s; z-index: 4; padding: calc(7 * var(--u)); }
+  body.moving #gear { opacity: .85; }
+
+  /* ---------- the Retro look: a full-width glow along the bottom, neon and chrome ---------- */
+  body.retro #banner { left: 0; right: 0; bottom: 0; border: 0; border-radius: 0; box-shadow: none; padding: calc(18 * var(--u)) calc(48 * var(--u));
+    background: linear-gradient(to top, rgba(10, 2, 32, .96), rgba(22, 4, 52, .88) 72%, rgba(22, 4, 52, 0)); max-height: 60vh; }
+  body.retro #banner.full { top: auto; max-height: calc(100vh - 2 * var(--edge)); }
+  body.retro .neon { display: block; height: calc(2 * var(--u)); margin-bottom: calc(12 * var(--u)); flex: none;
+    background: linear-gradient(90deg, transparent, #ff2bd6, #29f0ff, transparent); }
+  body.retro .top { align-items: flex-end; }
+  body.retro .top .logo { display: none; }
+  body.retro .smart { display: inline; font: calc(24 * var(--u)) "Brush Script MT", "Segoe Script", cursive; color: #ff5fa2; text-shadow: 0 0 calc(8 * var(--u)) #ff2bd6;
+    padding: 0 calc(14 * var(--u)) calc(4 * var(--u)) 0; }
+  body.retro #title { font: 900 calc(32 * var(--u)) "Segoe UI Black", "Arial Black", sans-serif; letter-spacing: .02em;
+    background: linear-gradient(180deg, #f3fbff 0%, #fff 30%, #9fb4e0 46%, #2a1b52 50%, #3b2a6e 53%, #c9a8ff 72%, #ffe0f6 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 calc(2 * var(--u)) calc(6 * var(--u)) rgba(255, 95, 162, .6)); }
+  body.retro .clock { font-family: Consolas, "Courier New", monospace; color: #29f0ff; font-weight: 400; text-shadow: 0 0 calc(7 * var(--u)) #29f0ff; }
+  body.retro #sub { color: #29f0ff; text-shadow: 0 0 calc(5 * var(--u)) rgba(41, 240, 255, .63); }
+  body.retro .lbl { display: none; }
+  body.retro #upNext, body.retro #chNext, body.retro #backNext { font-family: Consolas, "Courier New", monospace; font-weight: 700; }
+  body.retro #upNext { color: #ffe066; text-shadow: 0 0 calc(5 * var(--u)) rgba(255, 224, 102, .7); }
+  body.retro #chNext, body.retro #backNext { color: #ff5fa2; text-shadow: 0 0 calc(5 * var(--u)) rgba(255, 43, 214, .67); }
+  body.retro #why { color: #ffd3f4; }
+  body.retro #episode { color: #ffecc8; }
+  body.retro .bar { height: calc(6 * var(--u)); }
+  body.retro .bar i { background: linear-gradient(90deg, #ff2bd6, #ff5fa2 35%, #ff9a3c 70%, #ffe066); box-shadow: 0 0 calc(6 * var(--u)) #ff2bd6; }
+  body.retro #newtag { background: linear-gradient(90deg, #ff2bd6, #ff9a3c); color: #fff; border-radius: calc(6 * var(--u)); }
+  body.retro #poster { border: 2px solid #ff2bd6; border-radius: calc(12 * var(--u)); padding: 2px; }
+  body.retro .key { color: #fff; }
+  body.retro #legend { color: #e1d7f5; }
+  body.retro #list { background: var(--panel); border: 1.5px solid var(--stroke); border-radius: calc(20 * var(--u)); }
+  body.retro .lhead h2 { font-size: calc(13 * var(--u)); letter-spacing: .2em; color: #29f0ff; font-weight: 700; text-shadow: 0 0 calc(5 * var(--u)) #29f0ff; }
+  body.retro .lrow.sel { background: linear-gradient(90deg, rgba(255, 43, 214, .59), rgba(255, 43, 214, .12)); border: 1.5px solid #ff2bd6; border-radius: calc(12 * var(--u)); }
+  body.retro .lrow .n { font: 900 calc(26 * var(--u)) "Segoe UI Black", "Arial Black", sans-serif; min-width: calc(40 * var(--u));
+    background: linear-gradient(180deg, #f3fbff, #9fb4e0 46%, #2a1b52 50%, #c9a8ff 72%, #ffe0f6); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  body.retro #switching { background: none; border: 0; font: 900 calc(34 * var(--u)) "Segoe UI Black", "Arial Black", sans-serif; letter-spacing: .15em;
+    color: #fff; text-shadow: calc(3 * var(--u)) 0 calc(10 * var(--u)) #ff2bd6; animation-duration: .6s; }
+  body.retro #toast { border: 1.5px solid #ff2bd6; }
+
+  /* ---------- Freakshake: pearlescent pinks, clouds, sprinkles, drips and sticker writing. Far too much, on purpose ---------- */
+  body.freakshake {
+    --panel: rgba(255, 214, 238, .95); --panel-half: rgba(236, 216, 255, .9); --stroke: #fff;
+    --text: #6e1654; --text2: #80346c; --muted: #a85492;
+    --accent: #ff3fa4; --accent-text: #d41c7e; --accent-ink: #fff;
+    --track: rgba(255, 255, 255, .8); --key-bg: rgba(255, 255, 255, .85); --key-stroke: #ff9fd6; --sel-bg: rgba(255, 128, 196, .8);
+    --screen: #ffe0f1;
+    --candy: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Comic Sans MS", "Chalkboard SE", "Segoe UI", sans-serif;
+    --sprinkles: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='150'%3E%3Cg stroke-width='5' stroke-linecap='round' opacity='.75'%3E%3Cpath d='M12 18l9 5' stroke='%23ff3fa4'/%3E%3Cpath d='M62 10l-4 9' stroke='%236ecdff'/%3E%3Cpath d='M108 30l10 2' stroke='%23ffcd32'/%3E%3Cpath d='M30 64l3 10' stroke='%2378e1af'/%3E%3Cpath d='M82 58l9-4' stroke='%23b982ff'/%3E%3Cpath d='M128 84l-6 8' stroke='%23ff3fa4'/%3E%3Cpath d='M16 112l10-3' stroke='%23ffcd32'/%3E%3Cpath d='M60 104l6 7' stroke='%236ecdff'/%3E%3Cpath d='M100 124l9 3' stroke='%23b982ff'/%3E%3Cpath d='M138 136l-3-9' stroke='%2378e1af'/%3E%3Ccircle cx='44' cy='36' r='3' fill='%23fff' stroke='none'/%3E%3Ccircle cx='118' cy='56' r='3' fill='%23ff9fd6' stroke='none'/%3E%3Ccircle cx='84' cy='90' r='3' fill='%23fff' stroke='none'/%3E%3C/g%3E%3C/svg%3E");
+    --pearl: linear-gradient(120deg, rgba(255, 211, 236, .96), rgba(232, 214, 255, .96) 30%, rgba(205, 243, 255, .96) 60%, rgba(255, 241, 201, .96) 85%, rgba(255, 211, 236, .96));
+  }
+  body.freakshake #banner, body.freakshake #list { background: linear-gradient(rgba(255, 255, 255, .42), rgba(255, 255, 255, .42)), var(--sprinkles), var(--pearl);
+    background-size: auto, 150px 150px, 300% 300%;
+    animation: pearl 12s ease-in-out infinite alternate; border: 3px dashed #fff; box-shadow: 0 calc(6 * var(--u)) 0 rgba(255, 150, 205, .6), 0 calc(14 * var(--u)) calc(30 * var(--u)) rgba(214, 28, 126, .25); }
+  @keyframes pearl { from { background-position: 0 0, 0 0, 0% 50%; } to { background-position: 0 0, 75px 40px, 100% 50%; } }
+  body.freakshake #banner { border-radius: calc(28 * var(--u)); padding-top: calc(28 * var(--u)); }
+  body.freakshake #list { border-radius: calc(26 * var(--u)); padding-top: calc(32 * var(--u)); }
+  /* whipped cream along the top edge, with drips */
+  body.freakshake .neon { display: block; position: absolute; left: calc(22 * var(--u)); right: calc(22 * var(--u)); top: 0; height: calc(34 * var(--u)); margin: 0;
+    background: radial-gradient(circle at calc(13 * var(--u)) 0, #fff calc(13 * var(--u)), transparent calc(13.5 * var(--u))) 0 0 / calc(26 * var(--u)) calc(16 * var(--u)) repeat-x,
+      linear-gradient(#fff, #fff) 12% 0 / calc(9 * var(--u)) calc(24 * var(--u)) no-repeat,
+      linear-gradient(#fff, #fff) 47% 0 / calc(9 * var(--u)) calc(30 * var(--u)) no-repeat,
+      linear-gradient(#fff, #fff) 83% 0 / calc(9 * var(--u)) calc(20 * var(--u)) no-repeat;
+    filter: drop-shadow(0 calc(3 * var(--u)) 0 rgba(255, 170, 215, .75)); pointer-events: none; }
+  body.freakshake #list::before { content: ""; position: absolute; left: calc(20 * var(--u)); right: calc(20 * var(--u)); top: 0; height: calc(16 * var(--u));
+    background: radial-gradient(circle at calc(13 * var(--u)) 0, #fff calc(13 * var(--u)), transparent calc(13.5 * var(--u))) 0 0 / calc(26 * var(--u)) calc(16 * var(--u)) repeat-x;
+    filter: drop-shadow(0 calc(3 * var(--u)) 0 rgba(255, 170, 215, .75)); }
+  body.freakshake .top .logo { display: none; }
+  body.freakshake #title { font: 800 calc(27 * var(--u)) var(--candy); color: #ff3fa4;
+    text-shadow: 0 2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff, 0 -2px 0 #fff, 0 calc(4 * var(--u)) 0 #ff9fd6; padding: 2px 4px calc(4 * var(--u)); }
+  body.freakshake #title::before { content: "🍭 "; text-shadow: none; }
+  body.freakshake .clock { background: #fff; color: #ff3fa4; font: 800 calc(16 * var(--u)) var(--candy); padding: calc(3 * var(--u)) calc(12 * var(--u)) calc(5 * var(--u));
+    border-radius: 999px; border: 2px solid #ffb3dc; box-shadow: 0 calc(3 * var(--u)) 0 #ffb0d9; }
+  body.freakshake .clock::before { content: "♡ "; } body.freakshake .clock::after { content: " ♡"; }
+  body.freakshake #sub { font-family: var(--candy); font-weight: 700; text-shadow: 0 0 calc(5 * var(--u)) #fff; }
+  body.freakshake #newtag { background: linear-gradient(90deg, #ff3fa4, #a24dff, #2fb7ff); border: 2px solid #fff; border-radius: calc(12 * var(--u)); color: #fff; }
+  body.freakshake #newtag::before { content: "✨ "; } body.freakshake #newtag::after { content: " ✨"; }
+  body.freakshake #poster { border: 3px solid #fff; border-radius: calc(14 * var(--u)); box-shadow: 0 calc(4 * var(--u)) 0 #ffb0d9; }
+  body.freakshake .bar { height: calc(10 * var(--u)); background: rgba(255, 255, 255, .8); box-shadow: inset 0 0 0 2px #fff; }
+  body.freakshake .bar i { background: repeating-linear-gradient(-45deg, #ff3fa4 0 calc(8 * var(--u)), #fff calc(8 * var(--u)) calc(14 * var(--u)));
+    background-size: calc(40 * var(--u)) 100%; animation: stripes 1.1s linear infinite; }
+  @keyframes stripes { to { background-position: calc(40 * var(--u)) 0; } }
+  body.freakshake .lbl { font-family: var(--candy); font-weight: 700; color: var(--accent-text); }
+  body.freakshake #upRow .lbl::before { content: "🧁 "; } body.freakshake #chRow .lbl::before, body.freakshake #backRow .lbl::before { content: "☁️ "; }
+  body.freakshake #actions button, body.freakshake .screen .btns button { font-family: var(--candy); border: 2px dashed #ff9fd6; border-radius: 999px; background: rgba(255, 255, 255, .88);
+    box-shadow: 0 calc(4 * var(--u)) 0 #ffb0d9; }
+  body.freakshake #actions button.sel, body.freakshake .screen .btns button.sel { background: linear-gradient(90deg, #ff3fa4, #a24dff); border-color: #fff; color: #fff; text-shadow: 0 1px 0 #c0146f; }
+  body.freakshake .key { border-radius: 999px; background: #fff; color: #ff3fa4; border-color: #ffb3dc; }
+  body.freakshake .lhead h2 { font: 800 calc(20 * var(--u)) var(--candy); color: #ff3fa4; text-shadow: 0 2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff, 0 calc(3 * var(--u)) 0 #ff9fd6; }
+  body.freakshake .lrow { border-radius: calc(20 * var(--u)); }
+  body.freakshake .lrow.sel { background: linear-gradient(90deg, rgba(255, 110, 190, .92), rgba(185, 140, 255, .85)); border: 2px dashed #fff; }
+  body.freakshake .lrow.sel .t, body.freakshake .lrow.sel .m { color: #fff; text-shadow: 0 1px 0 #c0146f; }
+  body.freakshake .lrow .n { font-family: var(--candy); color: #ff3fa4; text-shadow: 0 2px 0 #fff, 2px 0 0 #fff, -2px 0 0 #fff; }
+  body.freakshake .lrow .t { font-family: var(--candy); }
+  body.freakshake #toast { background: linear-gradient(90deg, #fff, #ffd0ea, #e8d6ff); border: 3px dashed #ff3fa4; font-family: var(--candy); font-weight: 700;
+    box-shadow: 0 calc(6 * var(--u)) 0 #ffb0d9; }
+  body.freakshake #toast::before { content: "🍬 "; }
+  body.freakshake #switching { font: 800 calc(30 * var(--u)) var(--candy); background: none; border: 0; color: #ff3fa4;
+    text-shadow: 0 3px 0 #fff, 3px 0 0 #fff, -3px 0 0 #fff, 0 -3px 0 #fff, 0 calc(7 * var(--u)) 0 #ff9fd6; animation: wobble 1.1s ease-in-out infinite; }
+  @keyframes wobble { 0%, 100% { transform: translate(-50%, -50%) rotate(-5deg) scale(.95); } 50% { transform: translate(-50%, -50%) rotate(5deg) scale(1.06); } }
+  body.freakshake .screen { background: linear-gradient(transparent, transparent), var(--sprinkles), linear-gradient(120deg, #ffd3ec, #e8d6ff 30%, #cdf3ff 60%, #fff1c9 85%, #ffd3ec);
+    background-size: auto, 150px 150px, 300% 300%;
+    animation: pearl 14s ease-in-out infinite alternate; }
+  body.freakshake .screen h1 { font: 800 calc(34 * var(--u)) var(--candy); color: #ff3fa4; text-shadow: 0 3px 0 #fff, 3px 0 0 #fff, -3px 0 0 #fff, 0 -3px 0 #fff, 0 calc(7 * var(--u)) 0 #ff9fd6; }
+  body.freakshake .screen h1::after { content: " 🍓✨"; text-shadow: none; }
+  body.freakshake #gear { background: #fff; color: #ff3fa4; border: 2px solid #ffb3dc; }
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline></video>
+<div id="switching">Switching…</div>
+<div id="toast"></div>
+
+<div id="banner">
+  <div class="neon"></div>
+  <div class="row">
+    <img id="poster" alt="">
+    <div class="col">
+      <div class="top">
+        <svg class="logo" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M50 31 32 10M50 31 68 10"/><rect x="10" y="31" width="80" height="57" rx="11"/>
+          <circle cx="50" cy="59.5" r="7" fill="currentColor" stroke="none"/>
+          <path d="M36.2 71.1A18 18 0 0 1 36.2 47.9M63.8 47.9A18 18 0 0 1 63.8 71.1"/></svg>
+        <span class="smart">Smart</span>
+        <div id="title"></div>
+        <div class="clock"></div>
+      </div>
+      <span id="newtag">NEW EPISODE</span>
+      <div id="sub"></div>
+      <div id="summary" class="clamp"></div>
+      <div id="episode" class="clamp"></div>
+      <div class="spacer"></div>
+      <div class="bar"><i id="barFill"></i></div>
+      <div class="pair" id="nextBox">
+        <div class="line" id="upRow"><span class="lbl">Up next:</span><span class="txt clamp" id="upNext"></span></div>
+        <div id="why" class="clamp"></div>
+      </div>
+      <div class="pair" id="chBox">
+        <div class="line hide" id="chRow"><span class="lbl">CH+:</span><span class="txt clamp" id="chNext"></span></div>
+        <div class="line hide" id="backRow"><span class="lbl">CH−:</span><span class="txt clamp" id="backNext"></span></div>
+      </div>
+      <div id="actions"></div>
+      <div id="legend"></div>
+    </div>
+  </div>
+</div>
+
+<div id="list">
+  <div class="lhead"><h2 id="listTitle">Also on now</h2><div class="clock"></div></div>
+  <div class="lhint" id="listHint"></div>
+  <div id="listRows"></div>
+</div>
+
+<button id="gear" title="Settings and remote (O)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 01-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 010-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 014 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 010 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
+
+<div id="app"><div class="ahead"><span>Settings, preferences and what it has learned</span><button id="appClose">Close</button></div><iframe id="appFrame" title="Smart Channel"></iframe></div>
+
+<div class="screen" id="stopped">
+  <svg class="logo" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M50 31 32 10M50 31 68 10"/><rect x="10" y="31" width="80" height="57" rx="11"/>
+    <circle cx="50" cy="59.5" r="7" fill="currentColor" stroke="none"/>
+    <path d="M36.2 71.1A18 18 0 0 1 36.2 47.9M63.8 47.9A18 18 0 0 1 63.8 71.1"/></svg>
+  <h1>Smart Channel</h1>
+  <p id="stoppedText">Stopped.</p>
+  <div class="btns"><button data-do="start">Start watching</button><button data-do="settings">Settings</button><button data-do="quit">Quit</button></div>
+  <div class="hint" id="stoppedHint"></div>
+</div>
+
+<div class="screen" id="setup"><iframe id="setupFrame" title="Set up Smart Channel"></iframe></div>
+
+<script>
+  // script errors go into the app's log (Settings > log on the phone/tablet), to find out what went wrong on a computer
+  (function () {
+    let sent = 0;
+    const report = msg => { if (sent++ < 30) fetch("/api/player_event", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event: "jslog", detail: String(msg).slice(0, 300) }), keepalive: true }).catch(() => {}); };
+    window.addEventListener("error", e => report((e.message || "script error") + (e.filename ? " @ " + e.filename.split("/").pop() + ":" + e.lineno : "")), true);
+    window.addEventListener("unhandledrejection", e => report("promise: " + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+    window.reportProblem = report;
+  })();
+</script>
+<script src="/lib/mpegts.js"></script>
+<script src="/lib/hls.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const video = $("video"), banner = $("banner");
+const page = Math.random().toString(36).slice(2);          // this page; a reload is a new one
+let st = null, v = -1, seq = 0, kind = "", failedSeq = 0, readySeq = 0;
+let hls = null, mp = null, look = "";
+let expanded = false, actionSel = -1, listItems = [], listSel = 0, lastToast = -1, lastKey = -1, info = -1;
+let hideTimer = 0, toastTimer = 0, artTimer = 0, gamepad = false, needSound = false, stoppedSel = 0, settingUp = false;
+let bootUntil = Date.now() + 6000;          // just opened: it starts by itself, so don't say "stopped" yet
+setTimeout(() => { if (st && st.stopped) $("stoppedText").textContent = st.idle || "Stopped."; }, 6100);
+const retro = () => look === "retro";
+const candy = () => look === "freakshake";
+
+// ---------- talking to the app ----------
+const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Smart-Channel": "1" },
+  body: JSON.stringify(body || {}) }).then(r => r.json()).catch(() => ({}));
+const act = (name, body) => post("/api/" + name, body);
+const ev = (event, extra) => fetch("/api/player_event", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(Object.assign({ event, seq, page }, extra || {})), keepalive: true }).catch(() => {});
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function poll() {
+  for (;;) {
+    let s = null;
+    try { const r = await fetch("/api/player?since=" + v + "&page=" + page + (st ? "&boot=" + st.boot : "")); s = await r.json(); }
+    catch (e) { await sleep(1500); continue; }               // the app is restarting, or the computer just woke up
+    try { apply(s); }
+    catch (e) { window.reportProblem("apply: " + (e.stack || e)); v = s.v; await sleep(500); }
+  }
+}
+
+function apply(s) {
+  if (st && s.boot !== st.boot) { location.reload(); return; }     // the app was restarted: start afresh
+  const first = st === null;
+  st = s; v = s.v;
+  setLook(s.theme);
+  setVolume();
+  $("stopped").classList.toggle("on", !!s.stopped && !settingUp);
+  $("stoppedText").textContent = Date.now() < bootUntil ? "Finding something good to watch…" : (s.idle || "Stopped.");
+  if (s.stopped) { if (kind) stopVideo(); seq = s.seq; hideBanner(true); hideList(); }
+  else if (s.seq !== seq || s.kind !== kind) startVideo(s);
+  if (s.toast.id !== lastToast) { if (!first && s.toast.text) toast(s.toast.text); lastToast = s.toast.id; }
+  for (const k of s.keys) if (k.id > lastKey) { lastKey = k.id; if (!first) key(k.key); }
+  if (s.info !== info) { const was = info; info = s.info; if (was >= 0 && s.playing) showBanner(); }
+  if (s.playing) document.title = s.playing.title + " · Smart Channel"; else document.title = "Smart Channel";
+  applySubtitles();
+}
+
+function setLook(t) {
+  if (t === look) return;
+  look = t || "black";
+  document.body.classList.toggle("white", look === "white");
+  document.body.classList.toggle("retro", look === "retro");
+  document.body.classList.toggle("freakshake", look === "freakshake");
+  $("switching").textContent = retro() ? "▶▶  SWITCHING" : candy() ? "🍦 Whipping it up… 🍦" : "Switching…";
+  $("listTitle").textContent = retro() ? "ALSO ON NOW  ·  SKIP ORDER" : candy() ? "✨ Also on now ✨" : "Also on now";
+  renderLegend(); renderActions();
+  if (st && st.playing && banner.classList.contains("up")) fillNext(expanded);
+}
+
+function setVolume() {
+  if (!st) return;
+  const level = st.max ? st.volume / st.max : 1;
+  video.volume = Math.max(0, Math.min(1, level * level));     // feels even across the slider
+  if (!needSound) video.muted = !!st.muted;
+}
+
+// ---------- the video ----------
+function stopVideo() {
+  clearTimeout(stallTimer);
+  if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+  if (mp) { try { mp.pause(); mp.unload(); mp.detachMediaElement(); mp.destroy(); } catch (e) {} mp = null; }
+  video.removeAttribute("src"); try { video.load(); } catch (e) {}
+  $("switching").style.display = "none";
+  seq = st ? st.seq : 0; kind = "";
+}
+
+function startVideo(s) {
+  const fresh = s.seq !== seq;
+  if (fresh) drops = [];
+  stopVideo();
+  seq = s.seq; kind = s.kind;
+  $("switching").style.display = "block";
+  if (s.kind === "hls") {
+    if (window.Hls && Hls.isSupported()) {
+      hls = new Hls({ enableWorker: true, liveSyncDurationCount: 3, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 3, fragLoadingMaxRetry: 3 });
+      hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail("hls " + d.type + " " + d.details + (d.response ? " " + d.response.code : "")); });
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => { pickAudio(); tracks(); });
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => { applySubtitles(); tracks(); });
+      hls.loadSource(s.src); hls.attachMedia(video);
+    } else video.src = s.src;              // Safari plays HLS itself
+  } else if (window.mpegts && mpegts.getFeatureList().mseLivePlayback) {
+    mp = mpegts.createPlayer({ type: "mpegts", isLive: true, url: location.origin + s.src },
+      // a steady buffer rather than chasing the live edge: TV streams often arrive in bursts
+      { enableWorker: true, lazyLoad: false, enableStashBuffer: true, stashInitialSize: 128 * 1024, autoCleanupSourceBuffer: true,
+        liveBufferLatencyChasing: false });
+    mp.on(mpegts.Events.ERROR, (type, detail, inf) => {
+      const code = inf && inf.code;
+      if (code === 409 || code === 410) return;      // it's a playlist after all (the app switches it over) / an old stream
+      fail("mpegts " + type + " " + detail + (inf && inf.msg ? " " + inf.msg : ""));
+    });
+    mp.on(mpegts.Events.MEDIA_INFO, () => tracks());
+    mp.on(mpegts.Events.LOADING_COMPLETE, () => reconnect("the stream ended"));     // a live stream shouldn't end: it dropped
+    mp.attachMediaElement(video); mp.load();
+  } else video.src = location.origin + s.src;
+  play();
+  if (fresh) showBanner();
+}
+
+function play() {
+  const p = video.play();
+  if (p && p.catch) p.catch(e => {
+    if (e && e.name === "NotAllowedError") {         // a browser that won't start sound by itself
+      needSound = true; video.muted = true; video.play().catch(() => {});
+      toast("Click or press any key for sound");
+    }
+  });
+}
+
+/** A stream that drops or stalls part-way through is reopened (the TV service often drops connections); after three
+ *  tries in a minute it counts as failed and the app moves on, as on the box. */
+let drops = [], stallTimer = 0;
+function reconnect(why) {
+  if (!st || st.stopped || st.seq !== seq) return;
+  const now = Date.now();
+  drops = drops.filter(t => now - t < 60000);
+  if (drops.length >= 3) { fail("keeps dropping: " + why); return; }
+  drops.push(now);
+  console.log("reconnecting: " + why);
+  setTimeout(() => { if (st && !st.stopped && st.seq === seq) startVideo(st); }, 1000);
+}
+
+function fail(detail) {
+  if (failedSeq === seq) return;
+  failedSeq = seq;
+  ev("error", { detail });
+}
+
+video.addEventListener("playing", () => {
+  clearTimeout(stallTimer);
+  $("switching").style.display = "none";
+  if (readySeq !== seq) { readySeq = seq; ev("ready"); }
+});
+video.addEventListener("waiting", () => {
+  if (!st || st.stopped) return;
+  $("switching").style.display = "block";
+  clearTimeout(stallTimer);
+  if (readySeq === seq) stallTimer = setTimeout(() => reconnect("stalled"), 12000);     // was playing, now stuck
+});
+video.addEventListener("error", () => { if (st && !st.stopped && video.error) fail("video " + video.error.code + " " + (video.error.message || "")); });
+
+// where a channel carries several soundtracks: English, or Lithuanian on Lithuanian channels (as on the TV)
+function wantedLangs() {
+  const ch = (st && st.playing && st.playing.channel) || "";
+  return /^\s*LT\s*[|:]/i.test(ch) ? ["lt", "lit"] : ["en", "eng"];
+}
+function pickAudio() {
+  if (!hls || !hls.audioTracks || hls.audioTracks.length < 2) return;
+  const want = wantedLangs();
+  const i = hls.audioTracks.findIndex(t => want.includes((t.lang || "").toLowerCase()));
+  if (i >= 0 && i !== hls.audioTrack) hls.audioTrack = i;
+}
+function tracks() {
+  let audio = [], subs = false, chosen = "";
+  if (hls) {
+    audio = (hls.audioTracks || []).map(t => (t.lang || "und").toLowerCase());
+    subs = (hls.subtitleTracks || []).length > 0;
+    const a = (hls.audioTracks || [])[hls.audioTrack]; chosen = a ? (a.lang || "und") : "";
+  } else if (video.textTracks) subs = video.textTracks.length > 0;
+  ev("tracks", { audio, subtitles: subs, chosen });
+}
+function applySubtitles() {
+  const on = !!(st && st.subtitles);
+  if (hls && hls.subtitleTracks && hls.subtitleTracks.length) {
+    const i = hls.subtitleTracks.findIndex(t => ["en", "eng"].includes((t.lang || "").toLowerCase()));
+    const want = on ? (i >= 0 ? i : 0) : -1;
+    if (hls.subtitleTrack !== want) hls.subtitleTrack = want;
+    hls.subtitleDisplay = on;
+  }
+  for (const t of video.textTracks || []) if (t.kind === "subtitles" || t.kind === "captions") t.mode = on ? "showing" : "hidden";
+}
+
+// ---------- the banner ----------
+function clockText() { const d = new Date(); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+function tick() { for (const c of document.querySelectorAll(".clock")) c.textContent = clockText(); updateBar(); }
+setInterval(tick, 10000); tick();
+
+function updateBar() {
+  const c = st && st.playing; if (!c) return;
+  const now = Date.now() / 1000;
+  $("barFill").style.width = (c.stop > c.start ? Math.max(0, Math.min(1, (now - c.start) / (c.stop - c.start))) * 100 : 0) + "%";
+}
+const fitText = (s, n = 70) => s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "…";
+// "UK| BBC ONE NORTHERN IRELAND FHD" -> "BBC ONE NORTHERN IRELAND"
+const shortChannel = ch => ch.replace(/^.*?\|\s*/, "").replace(/\s+(FHD|UHD|HD|SD|HEVC|4K|RAW|HQ)(\s.*)?$/i, "").trim();
+const clampTo = (el, n) => { el.style.webkitLineClamp = n; el.dataset.n = n; };
+const shown = el => el.style.display !== "none";
+
+function showBanner() {
+  const c = st && st.playing; if (!c) return;
+  if (listOpen()) hideList();
+  if (expanded) { expanded = false; banner.classList.remove("full"); $("episode").style.display = "none"; actionSel = -1; renderActions(); }
+  $("title").textContent = c.title;
+  $("sub").textContent = c.channel + "  ·  " + c.range;
+  $("why").textContent = c.why.join(retro() ? "  ✦  " : candy() ? "  💖  " : "  ·  ");
+  updateBar();
+  const poster = $("poster"); poster.className = ""; poster.removeAttribute("src");
+  $("summary").style.display = "none"; $("summary").textContent = ""; $("newtag").style.display = "none"; $("episode").style.display = "none";
+  resetClamps(false);
+  renderLegend();
+  clearTimeout(artTimer); loadInfo(c, 0);
+  banner.classList.remove("going");
+  banner.classList.add("up");
+  armHide(7000);
+}
+
+/** The artwork, summary, up next, CH+ and CH− (asks once more a few seconds later if the artwork isn't known yet). */
+async function loadInfo(c, attempt) {
+  let s;
+  try { s = await (await fetch("/api/state")).json(); } catch (e) { return; }
+  if (!st || !st.playing || st.playing.key !== c.key) return;
+  fillNextFrom(s, expanded);
+  const p = s.playing; const art = p && p.art;
+  if (!art) { if (attempt === 0) artTimer = setTimeout(() => loadInfo(c, 1), 3500); return; }
+  if (art.poster) {
+    const img = $("poster");
+    img.onload = () => { img.classList.add("on"); requestAnimationFrame(() => img.classList.add("shown")); fit(); };
+    img.src = art.poster;
+  }
+  const meta = [art.year > 0 ? String(art.year) : "", art.rating > 0 ? "★ " + art.rating.toFixed(1) : "", (art.genres || []).slice(0, 2).join(" / ")].filter(Boolean);
+  const text = (meta.length ? meta.join("  ·  ") + "   —   " : "") + (art.summary || "");
+  if (text.trim()) { $("summary").textContent = text; $("summary").style.display = ""; }
+  $("newtag").style.display = p.is_new ? "inline-block" : "none";
+  if (expanded) addEpisode();
+  fit();
+}
+
+let lastInfo = null;
+function fillNext(many) { if (lastInfo) fillNextFrom(lastInfo, many); fetch("/api/state").then(r => r.json()).then(s => fillNextFrom(s, many)).catch(() => {}); }
+function fillNextFrom(s, many) {
+  lastInfo = s;
+  if (many !== expanded) return;
+  const n = many ? 3 : 1;
+  const sched = (s.schedule || []).slice(0, n), skip = (s.picks || []).slice(0, n), back = st && st.back;
+  if (retro()) {
+    $("upNext").textContent = sched.map(x => fitText("UP NEXT  " + x.at + "  " + x.title + (many ? "  ·  " + shortChannel(x.channel) : ""))).join("\n");
+    $("chNext").textContent = skip.map((x, i) => fitText((i === 0 ? "CH+  ▸ " : "then ▸ ") + x.title + "  ·  " + shortChannel(x.channel))).join("\n");
+    $("backNext").textContent = back ? fitText("CH−  ◂ " + back.title + "  ·  " + shortChannel(back.channel)) : "";
+  } else {
+    $("upNext").textContent = sched.map(x => fitText(x.at + "   " + x.title + (many ? "  ·  " + shortChannel(x.channel) : ""), 64)).join("\n");
+    $("chNext").textContent = skip.map(x => fitText(x.title + "  ·  " + shortChannel(x.channel), 64)).join("\n");
+    $("backNext").textContent = back ? fitText(back.title + "  ·  " + shortChannel(back.channel), 64) : "";
+  }
+  $("backRow").classList.toggle("hide", !back);
+  $("chRow").classList.toggle("hide", skip.length === 0);
+  fit();
+}
+
+function resetClamps(full) {
+  clampTo($("summary"), full ? (retro() ? 14 : 8) : 1);
+  clampTo($("episode"), 4);
+  clampTo($("why"), full ? 2 : 1);
+  clampTo($("upNext"), full ? 3 : 1); clampTo($("chNext"), full ? 3 : 1); clampTo($("backNext"), 1);
+}
+
+/** Keeps the banner inside its space, never squashed or cut off: trims the longest text first (as on the TV). */
+function fit() {
+  requestAnimationFrame(() => {
+    const tall = () => banner.scrollHeight > banner.clientHeight + 1;
+    if (!tall()) return;
+    const sm = $("summary"), ep = $("episode"), why = $("why"), up = $("upNext"), ch = $("chNext");
+    while (shown(sm) && +sm.dataset.n > 1 && tall()) clampTo(sm, +sm.dataset.n - 1);
+    while (shown(ep) && +ep.dataset.n > 1 && tall()) clampTo(ep, +ep.dataset.n - 1);
+    if (shown(ep) && tall()) ep.style.display = "none";
+    while (+why.dataset.n > 1 && tall()) clampTo(why, +why.dataset.n - 1);
+    while (+up.dataset.n > 1 && tall()) { clampTo(up, +up.dataset.n - 1); clampTo(ch, +ch.dataset.n - 1); }
+    if (shown(sm) && tall()) sm.style.display = "none";
+  });
+}
+
+function armHide(ms) { clearTimeout(hideTimer); hideTimer = setTimeout(() => hideBanner(), ms); }
+function bannerUp() { return banner.classList.contains("up"); }
+function hideBanner(now) {
+  clearTimeout(hideTimer);
+  if (expanded) collapse(true);
+  if (!bannerUp()) return;
+  banner.classList.add("going"); banner.classList.remove("up");
+}
+function keepBanner() {
+  if (!bannerUp()) { banner.classList.remove("going"); banner.classList.add("up"); }
+  armHide(expanded ? 30000 : 7000);
+}
+
+function addEpisode() {
+  const c = st.playing, ep = (c.descr || "").trim(), sm = $("summary");
+  if (ep && !sm.textContent.includes(ep.slice(0, 40))) { $("episode").textContent = "This episode: " + ep; $("episode").style.display = ""; }
+  if (!sm.textContent.trim() && !ep) { sm.textContent = "No description in the guide for this one."; sm.style.display = ""; }
+}
+
+/** OK while the banner is up: everything about the programme, and buttons. */
+function expand() {
+  if (!st || !st.playing) return;
+  expanded = true; banner.classList.add("full");
+  resetClamps(true);
+  addEpisode();
+  actionSel = -1; renderActions();
+  fillNext(true); fit();
+  armHide(30000);
+}
+function collapse(quiet) {
+  expanded = false; banner.classList.remove("full");
+  $("episode").style.display = "none";
+  if ($("summary").textContent === "No description in the guide for this one.") { $("summary").style.display = "none"; $("summary").textContent = ""; }
+  actionSel = -1; renderActions();
+  resetClamps(false);
+  if (!quiet && st && st.playing) fillNext(false);
+  armHide(7000);
+}
+
+const ACTIONS = [
+  ["♥  Like", () => act("like")], ["⊘  Never again", () => act("never")],
+  ["Wrong show?", () => act("wrong")], ["■  Stop", () => act("stop")],
+];
+function renderActions() {
+  const row = $("actions");
+  if (!row.children.length) ACTIONS.forEach(([label, run], i) => {
+    const b = document.createElement("button"); b.textContent = label;
+    b.onclick = e => { e.stopPropagation(); collapse(); run(); };
+    row.appendChild(b);
+  });
+  [...row.children].forEach((b, i) => b.classList.toggle("sel", i === actionSel));
+}
+function moveAction(d) {
+  actionSel = actionSel < 0 ? (d > 0 ? 0 : ACTIONS.length - 1) : (actionSel + d + ACTIONS.length) % ACTIONS.length;
+  renderActions(); armHide(30000);
+}
+function focusActions(on) {
+  if (on && actionSel < 0) actionSel = 0;
+  if (!on) actionSel = -1;
+  renderActions(); armHide(30000);
+}
+
+/** The keys to press, drawn like keys: the keyboard's, or a game controller's once one is used. */
+function renderLegend() {
+  const keys = gamepad ? [["RB", "next"], ["LB", "back"], ["A", "more info"], ["Y", "list"]]
+                       : [["PgUp", "next"], ["PgDn", "back"], ["Enter", "more info"], ["L", "list"]];
+  $("legend").innerHTML = "";
+  for (const [k, label] of keys) {
+    const a = document.createElement("span"); a.className = "key"; a.textContent = k;
+    const b = document.createElement("span"); b.className = "klbl"; b.textContent = label;
+    $("legend").append(a, b);
+  }
+  $("listHint").textContent = (retro() ? "" : "In skip order   ·   ") + (gamepad ? "▲▼ choose   ·   A watch   ·   B close" : "▲▼ choose   ·   Enter watch   ·   ◀ close");
+  $("stoppedHint").textContent = gamepad ? "A: start   ·   B: quit" : "Enter: start   ·   Esc: quit";
+}
+
+function zap(d) {
+  if (listOpen()) hideList();
+  if (expanded) collapse(true);
+  act(d > 0 ? "next" : "back");
+}
+
+function toast(m) {
+  const t = $("toast"); t.textContent = m; t.classList.add("up");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("up"), 3600);
+}
+
+// ---------- also on now ----------
+function listOpen() { return $("list").classList.contains("up"); }
+async function showList() {
+  let s; try { s = await (await fetch("/api/state")).json(); } catch (e) { return; }
+  listItems = (s.picks || []).slice(0, 7); listSel = 0; renderList();
+  if (bannerUp()) { if (expanded) collapse(true); hideBanner(); setTimeout(() => $("list").classList.add("up"), 200); }
+  else $("list").classList.add("up");
+}
+function hideList() { $("list").classList.remove("up"); }
+function moveSel(d) { if (!listItems.length) return; listSel = (listSel + d + listItems.length) % listItems.length; renderList(); }
+function renderList() {
+  const box = $("listRows"); box.innerHTML = "";
+  if (!listItems.length) { box.innerHTML = '<div class="lempty">Nothing else worth switching to right now.</div>'; return; }
+  listItems.forEach((c, i) => {
+    const row = document.createElement("div"); row.className = "lrow" + (i === listSel ? " sel" : "");
+    row.innerHTML = '<div class="n"></div><div class="c"><div class="t"></div><div class="m"></div></div>';
+    row.querySelector(".n").textContent = i + 1;
+    row.querySelector(".t").textContent = c.title;
+    row.querySelector(".m").textContent = c.local_range.replace("-", "–") + "  ·  " + c.channel;
+    row.onclick = e => { e.stopPropagation(); hideList(); act("play", { key: c.key }); };
+    box.appendChild(row);
+  });
+}
+
+// ---------- the stopped screen, settings and setup ----------
+function stoppedOpen() { return $("stopped").classList.contains("on"); }
+function renderStopped() { [...document.querySelectorAll("#stopped button")].forEach((b, i) => b.classList.toggle("sel", i === stoppedSel)); }
+function stoppedDo(what) {
+  if (what === "start") act("play").then(r => { if (r && r.ok === false && r.message) $("stoppedText").textContent = r.message; });
+  else if (what === "settings") openApp();
+  else if (what === "quit") { $("stoppedText").textContent = "Closing…"; ev("quit"); }
+}
+document.querySelectorAll("#stopped button").forEach((b, i) => b.onclick = () => { stoppedSel = i; renderStopped(); stoppedDo(b.dataset.do); });
+renderStopped();
+
+function appOpen() { return $("app").classList.contains("on"); }
+function openApp() { if (!$("appFrame").src) $("appFrame").src = "/"; $("app").classList.add("on"); }
+function closeApp() { $("app").classList.remove("on"); window.focus(); }
+$("appClose").onclick = closeApp;
+$("gear").onclick = e => { e.stopPropagation(); appOpen() ? closeApp() : openApp(); };
+
+/** Until it's set up and the channels are in, the setup page fills the window (the same one the phone app shows). */
+async function checkSetup() {
+  for (;;) {
+    let su = null;
+    try { su = await (await fetch("/api/setup")).json(); } catch (e) {}
+    if (su) {
+      const need = !su.ready;
+      if (need && !settingUp) { settingUp = true; $("setupFrame").src = "/"; $("setup").classList.add("on"); $("stopped").classList.remove("on"); }
+      if (!need && settingUp) { settingUp = false; bootUntil = Date.now() + 6000; $("setup").classList.remove("on"); $("setupFrame").src = "about:blank"; ev("hello"); }
+      if (!need && !settingUp) return;
+    }
+    await sleep(2000);
+  }
+}
+
+// ---------- keys: the keyboard, a game controller (Steam Deck), and the phone/tablet remote ----------
+function key(k) {
+  if (needSound) { needSound = false; setVolume(); }
+  if (settingUp) return;
+  if (k === "focus") { window.focus(); return; }
+  if (appOpen()) { if (k === "back" || k === "settings") closeApp(); return; }
+  if (k === "settings") { openApp(); return; }
+  if (k === "fullscreen") { fullscreen(); return; }
+  if (k === "mute") { act("volume", { mute: true }); return; }
+  if (k === "vol_up" || k === "vol_down") { act("volume", { level: (st ? st.volume : 10) + (k === "vol_up" ? 1 : -1) }); return; }
+  if (k === "subtitles") { act("subtitles"); return; }
+  if (stoppedOpen()) {
+    const n = document.querySelectorAll("#stopped button").length;
+    if (k === "left" || k === "up") { stoppedSel = (stoppedSel + n - 1) % n; renderStopped(); }
+    else if (k === "right" || k === "down") { stoppedSel = (stoppedSel + 1) % n; renderStopped(); }
+    else if (k === "ok") stoppedDo(document.querySelectorAll("#stopped button")[stoppedSel].dataset.do);
+    else if (k === "ch_up" || k === "list") stoppedDo("start");
+    else if (k === "back") stoppedDo("quit");
+    return;
+  }
+  const lo = listOpen(), up = bannerUp();
+  switch (k) {
+    case "ch_up": zap(1); break;
+    case "ch_down": zap(-1); break;
+    // ▲ ▼ bring the banner up, as OK does, and never change channel
+    case "up": lo ? moveSel(-1) : expanded ? focusActions(false) : up ? keepBanner() : showBanner(); break;
+    case "down": lo ? moveSel(1) : expanded ? focusActions(true) : up ? keepBanner() : showBanner(); break;
+    // ◀ ▶: along the buttons when expanded; ▶ opens the list, ◀ closes it
+    case "left": lo ? hideList() : expanded ? moveAction(-1) : up ? keepBanner() : showBanner(); break;
+    case "right": if (!lo) { expanded ? moveAction(1) : showList(); } break;
+    case "list": lo ? hideList() : showList(); break;
+    case "ok":
+      if (lo) { const c = listItems[listSel]; hideList(); if (c) act("play", { key: c.key }); }
+      else if (!up) showBanner();
+      else if (!expanded) expand();
+      else if (actionSel >= 0) { const a = ACTIONS[actionSel]; collapse(true); a[1](); }
+      else collapse();
+      break;
+    case "back": lo ? hideList() : expanded ? collapse() : up ? hideBanner() : act("stop"); break;
+    case "playpause": video.paused ? play() : video.pause(); break;
+    case "home": hideList(); hideBanner(); break;
+  }
+}
+
+const KEYS = {
+  PageUp: "ch_up", PageDown: "ch_down", MediaTrackNext: "ch_up", MediaTrackPrevious: "ch_down", "]": "ch_up", "[": "ch_down", n: "ch_up", b: "ch_down",
+  ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "ok", Escape: "back", Backspace: "back",
+  l: "list", g: "list", ContextMenu: "list", " ": "playpause", MediaPlayPause: "playpause", k: "playpause",
+  f: "fullscreen", m: "mute", "+": "vol_up", "=": "vol_up", "-": "vol_down", s: "subtitles", c: "subtitles", o: "settings", i: "ok",
+};
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key] || KEYS[e.key];
+  if (!k) return;
+  e.preventDefault();
+  if (gamepad) { gamepad = false; renderLegend(); }
+  // holding a key only repeats while moving through the list (so holding PgUp can't zap through ten channels)
+  if (e.repeat && !(listOpen() && (k === "up" || k === "down"))) return;
+  key(k);
+});
+
+function fullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+
+// game controllers (standard layout): A ok, B back, Y list, LB/RB channel, LT/RT volume, View subtitles, Menu settings
+const PAD = { 0: "ok", 1: "back", 2: "playpause", 3: "list", 4: "ch_down", 5: "ch_up", 6: "vol_down", 7: "vol_up", 8: "subtitles", 9: "settings",
+  12: "up", 13: "down", 14: "left", 15: "right" };
+const held = {}; const heldAt = {};
+function padLoop() {
+  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+  const now = performance.now();
+  for (const p of pads) {
+    const pressed = {};
+    p.buttons.forEach((b, i) => { if (PAD[i] && (b.pressed || b.value > 0.6)) pressed[PAD[i]] = true; });
+    const [x, y] = [p.axes[0] || 0, p.axes[1] || 0];
+    if (y < -0.6) pressed.up = true; if (y > 0.6) pressed.down = true; if (x < -0.6) pressed.left = true; if (x > 0.6) pressed.right = true;
+    for (const k of new Set([...Object.keys(pressed), ...Object.keys(held)])) {
+      const id = p.index + k;
+      if (pressed[k] && !held[id]) {
+        held[id] = true; heldAt[id] = now;
+        if (!gamepad) { gamepad = true; renderLegend(); }
+        wake(); key(k);
+      } else if (pressed[k] && held[id] && listOpen() && (k === "up" || k === "down") && now - heldAt[id] > 400) {
+        heldAt[id] = now - 280; key(k);       // held in the list: keep moving
+      } else if (!pressed[k]) delete held[id];
+    }
+  }
+  requestAnimationFrame(padLoop);
+}
+requestAnimationFrame(padLoop);
+
+// the mouse: click for the banner (and to expand it), double-click for full screen; the pointer hides when still
+let idleTimer = 0;
+function wake() {
+  document.body.classList.remove("idle"); document.body.classList.add("moving");
+  clearTimeout(idleTimer); idleTimer = setTimeout(() => { document.body.classList.add("idle"); document.body.classList.remove("moving"); }, 3000);
+}
+document.addEventListener("mousemove", wake);
+document.addEventListener("click", e => {
+  if (needSound) { needSound = false; setVolume(); }
+  if (settingUp || stoppedOpen() || appOpen()) return;
+  if (e.target.closest("#list")) return;
+  if (e.target.closest("#banner")) { expanded ? collapse() : expand(); return; }
+  if (listOpen()) hideList(); else if (bannerUp()) hideBanner(); else showBanner();
+});
+document.addEventListener("dblclick", e => { if (!e.target.closest("#banner, #list, #app, .screen")) fullscreen(); });
+window.addEventListener("resize", () => { if (bannerUp()) { resetClamps(expanded); fit(); } });
+window.addEventListener("pagehide", () => ev("closed"));
+
+renderLegend(); renderActions();
+ev("hello");
+checkSetup();
+poll();
+</script>
+</body>
+</html>

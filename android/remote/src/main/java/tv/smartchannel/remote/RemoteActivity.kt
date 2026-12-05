@@ -43,8 +43,9 @@ class RemoteActivity : Activity() {
     /** The phone's status and navigation bars follow the look chosen in the app's Settings. */
     @Suppress("DEPRECATION")
     private fun applyBars(theme: String) {
-        val light = theme == "white"
-        val color = when (theme) { "white" -> Color.rgb(246, 244, 239); "retro" -> Color.rgb(10, 1, 36); else -> Color.rgb(12, 12, 13) }
+        val light = theme == "white" || theme == "freakshake"
+        val color = when (theme) { "white" -> Color.rgb(246, 244, 239); "retro" -> Color.rgb(10, 1, 36)
+            "freakshake" -> Color.rgb(255, 201, 231); else -> Color.rgb(12, 12, 13) }
         window.statusBarColor = color; window.navigationBarColor = color
         var flags = window.decorView.systemUiVisibility and
             (android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR).inv()

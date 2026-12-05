@@ -21,8 +21,9 @@ object Settings {
     fun anthropic(): String = load().optString("anthropic")
     fun model(): String = load().optString("model").takeIf { it in MODELS } ?: "claude-opus-5-5"
 
-    /** The look for the TV and every app: "black" (black and gold, the default), "white" (white and gold) or "retro". */
-    val THEMES = listOf("black", "white", "retro")
+    /** The look for the TV and every app: "black" (black and gold, the default), "white" (white and gold), "retro" or
+     *  "freakshake" (pearly pinks, clouds and sprinkles, far too much of everything). */
+    val THEMES = listOf("black", "white", "retro", "freakshake")
     fun theme(): String = load().optString("theme").takeIf { it in THEMES } ?: "black"
 
     /** Saves whichever fields were filled in; returns what changed. */

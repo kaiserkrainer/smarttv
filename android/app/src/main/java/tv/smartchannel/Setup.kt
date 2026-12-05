@@ -172,7 +172,7 @@ object Setup {
         val c = if (Files.configured()) runCatching { Files.config() }.getOrNull() else null
         return JSONObject().put("product", BuildConfig.PRODUCT).put("configured", c != null)
             .put("ready", c != null && channels > 0 && Engine.db.meta("refreshed") != null)
-            .put("loading", SmartService.refreshing).put("channels", channels).put("address", boxAddress())
+            .put("loading", Host.refreshing).put("device", runCatching { Engine.platform.device }.getOrDefault("TV box")).put("channels", channels).put("address", boxAddress())
             .put("service", c?.let { JSONObject().put("type", it.optString("type", "xtream")).put("server", it.optString("server"))
                 .put("username", it.optString("username")).put("playlist", it.optString("playlist")).put("epg", it.optString("epg")) } ?: JSONObject.NULL)
             .put("progress", synchronized(Engine.log) { Engine.log.lastOrNull { "download" in it || "channels kept" in it || "guide" in it } ?: "" })
@@ -180,10 +180,7 @@ object Setup {
 
     /** The address to type on a phone: this box on the home network. */
     fun boxAddress(): String {
-        val ip = runCatching {
-            val cm = Engine.app.getSystemService(android.net.ConnectivityManager::class.java)
-            cm.getLinkProperties(cm.activeNetwork)?.linkAddresses?.map { it.address }?.firstOrNull { it is java.net.Inet4Address }?.hostAddress
-        }.getOrNull()
-        return "http://${ip ?: "this-box"}:${SmartService.port}/"
+        val ip = runCatching { Engine.platform.lanIp() }.getOrNull()
+        return "http://${ip ?: "this-box"}:${Host.port}/"
     }
 }

@@ -1,0 +1,4 @@
+Libraries included in the player page:
+
+mpegts.js 1.8.2  - https://github.com/xqq/mpegts.js  - Apache License 2.0 (plays MPEG-TS streams in the browser)
+hls.js 1.7.4     - https://github.com/video-dev/hls.js - Apache License 2.0 (plays HLS playlists in the browser)

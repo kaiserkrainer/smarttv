@@ -17,6 +17,7 @@ android/.gradle/
 android/build/
 android/app/build/
 android/remote/build/
+android/desktop/build/
 *.apk
 
 # Windows app build output

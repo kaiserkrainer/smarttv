@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 rootProject.name = "SmartChannel"
 include(":app")
 include(":remote")   // the phone companion app
+include(":desktop")  // the computer version (Windows, Mac, Linux, Steam Deck)

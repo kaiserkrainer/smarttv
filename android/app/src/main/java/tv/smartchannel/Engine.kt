@@ -2,33 +2,12 @@ package tv.smartchannel
 
 import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
+import android.os.SystemClock
 import android.util.Log
+import kotlin.random.Random
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.random.Random
-
-/** The box's volume for the tablet/phone slider. Falls back to the player's own volume when the box volume is fixed. */
-object Volume {
-    private val am get() = Engine.app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-    private const val STEPS = 20
-    @Volatile private var gain = 1f
-    private val music = android.media.AudioManager.STREAM_MUSIC
-
-    fun json(): JSONObject = if (am.isVolumeFixed) JSONObject().put("level", Math.round(gain * STEPS)).put("max", STEPS).put("muted", gain == 0f)
-        else JSONObject().put("level", am.getStreamVolume(music)).put("max", am.getStreamMaxVolume(music)).put("muted", am.isStreamMute(music))
-
-    fun set(level: Int) {
-        if (am.isVolumeFixed) { gain = level.coerceIn(0, STEPS) / STEPS.toFloat(); (Engine.ui as? PlayerActivity)?.setGain(gain) }
-        else am.setStreamVolume(music, level.coerceIn(0, am.getStreamMaxVolume(music)), android.media.AudioManager.FLAG_SHOW_UI)
-    }
-
-    fun toggleMute() {
-        if (am.isVolumeFixed) { gain = if (gain > 0f) 0f else 1f; (Engine.ui as? PlayerActivity)?.setGain(gain) }
-        else am.adjustStreamVolume(music, android.media.AudioManager.ADJUST_TOGGLE_MUTE, android.media.AudioManager.FLAG_SHOW_UI)
-    }
-}
 
 /** What the player screen must do for the engine. */
 interface PlayerUi {
@@ -51,15 +30,17 @@ object Engine {
     private const val RECENT = 3 * 3600L
     lateinit var db: Db
     lateinit var app: Context
+    lateinit var platform: Platform           // the box or the desktop app
     @Volatile var ui: PlayerUi? = null
     @Volatile private var pending: Candidate? = null          // a play waiting for the player screen to open
     private var tries: MutableList<Candidate> = mutableListOf()
     var lastMessage = ""; var lastMessageAt = 0L
     val log = ArrayDeque<String>()
 
-    fun init(ctx: Context) {
+    fun init(ctx: Context, p: Platform) {
         if (::db.isInitialized) return
         app = ctx.applicationContext
+        platform = p
         Files.init(app)
         db = Db(app)
     }
@@ -111,10 +92,10 @@ object Engine {
         while (true) {
             rankSignal.poll(30, java.util.concurrent.TimeUnit.SECONDS)
             try {
-                val t0 = android.os.SystemClock.elapsedRealtime()
+                val t0 = SystemClock.elapsedRealtime()
                 val (t, k) = exclusions()
                 ranked = Picker.candidates(db, t, k, rng())
-                lastRankMs = android.os.SystemClock.elapsedRealtime() - t0
+                lastRankMs = SystemClock.elapsedRealtime() - t0
                 sched = computeSchedule(3)
             } catch (e: Exception) { Log.w("SmartChannel", "ranking failed", e) }
         }
@@ -230,13 +211,13 @@ object Engine {
         })
         db.setMeta("current", id.toString()); db.setMeta("current_stop", c.stop.toString())
         db.setMeta("current_start", c.start.toString()); db.setMeta("current_key", c.guideKey)
-        switchAskedAt = android.os.SystemClock.elapsedRealtime()
+        switchAskedAt = SystemClock.elapsedRealtime()
         requestRank()
         val u = ui
         if (u != null) u.play(Net.streamUrl(c.streamId), c)
         else {
             pending = c
-            app.startActivity(Intent(app, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            platform.openPlayer()
         }
         note("playing ${c.title} on ${c.channel}")
     }
@@ -251,11 +232,11 @@ object Engine {
     @Volatile var switchAskedAt = 0L
 
     @Synchronized fun skip(): JSONObject {
-        val t0 = android.os.SystemClock.elapsedRealtime()
+        val t0 = SystemClock.elapsedRealtime()
         // nothing else worth switching to: stay on this one (closing it would leave the screen and the record out of step)
         if (current() != null && picks(1).isEmpty()) return msg(false, "Nothing else worth switching to right now.")
         close("next"); val r = start()
-        note("next picked in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+        note("next picked in ${SystemClock.elapsedRealtime() - t0} ms")
         return r
     }
 
@@ -333,9 +314,7 @@ object Engine {
     @Synchronized fun stop(openMyTvOnline: Boolean = false): JSONObject {
         close("stopped"); tries.clear()
         ui?.stopPlayback()
-        if (openMyTvOnline) app.packageManager.getLaunchIntentForPackage("tv.formuler.mol3.real")?.let {
-            app.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+        platform.afterStop(openMyTvOnline)
         return msg(true, "Stopped.")
     }
 
@@ -387,7 +366,7 @@ object Engine {
         }
         out.put("highlights", hl)
         out.put("message", if (T.now() - lastMessageAt < 12) lastMessage else "")
-        out.put("volume", runCatching { Volume.json() }.getOrDefault(JSONObject.NULL))
+        out.put("volume", runCatching { platform.volume() }.getOrNull() ?: JSONObject.NULL)
         out.put("subtitles", ui?.subtitles() ?: JSONObject.NULL)
         return out
     }

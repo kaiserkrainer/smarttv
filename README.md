@@ -4,15 +4,17 @@ One TV channel that picks what to watch for you from a huge IPTV line-up. It rea
 ranks what's on against your household's tastes, plays the best pick, and learns from what you skip, like and watch.
 
 Built for a Formuler Z11 Pro MAX (Android 11 TV box) with an Xtream Codes IPTV subscription, and now also as a product
-edition for any Android TV box: Fire TV Sticks, Google TV and Android TV devices (see below).
+edition for any Android TV box (Fire TV Sticks, Google TV and Android TV devices) and as **Smart Channel Player** for
+Windows, Mac, Linux and the Steam Deck (see below).
 
 ## What's here
 
 | Folder / file | What it is |
 |---|---|
 | `android/app` | **The app that runs on the TV box**, in two editions: `home` (one household's own box, with its login and tastes built in) and `product` (for anyone: set up from a phone on first start). Plays the picks full screen (Google Media3), shows a banner with what's on, why it was picked and what's next, handles the remote, refreshes the guide, looks up show details and artwork, runs the optional AI jobs, and serves the tablet/phone app. |
+| `android/desktop` | **Smart Channel Player**, the computer version: the same engine as the box (it compiles the box app's code with small stand-ins for the Android parts), playing in a browser window of its own. Windows, Mac, Linux, Steam Deck. |
 | `android/remote` | **The phone app**: a tiny Android app that finds the box on the home Wi-Fi and shows its app full screen. |
-| `windows` | **The Windows app** (`Smart Channel.exe`) for a Windows tablet or PC: finds the box on the home Wi-Fi by itself, remembers it, and opens the tablet app in its own window. |
+| `windows` | **The Windows remote** (`Smart Channel.exe`) for a Windows tablet or PC: finds the box on the home Wi-Fi by itself, remembers it, and opens the tablet app in its own window. Also the Windows installers, for it and for Smart Channel Player. |
 | `web/index.html` | **The tablet/phone app**: now playing, up next, skip order, highlights, volume, subtitles, your preferences and settings. Served by the box at `http://<box-ip>:8765/`. |
 | `*.py` | The first prototype, which ran on a PC and drove the box over adb/VLC. Kept for reference and testing; the box app replaces it. |
 | `config.example.json` | IPTV login template → copy to `config.json`. |
@@ -20,9 +22,11 @@ edition for any Android TV box: Fire TV Sticks, Google TV and Android TV devices
 
 ## Looks
 
-Three looks, chosen under **Settings → Look** in the app: **Black & gold** (the default), **White & gold**, or the
-original **Retro 80s**. The choice is kept on the box, so the TV, the tablet/phone page, the phone app and the Windows app
-all change together.
+Four looks, chosen under **Settings → Look** in the app: **Black & gold** (the default), **White & gold**, the
+original **Retro 80s**, or **Freakshake**: pearlescent pinks that shimmer, clouds, whipped-cream drips, sprinkles, glitter,
+bubblegum sticker lettering, a candy-cane progress bar and emoji everywhere. Deliberately far too much. (Its TV pieces are
+drawn in `android/app/.../Candy.kt`.) The choice is kept on the box, so the TV, the tablet/phone page, the phone app and the Windows app
+all change together (and Smart Channel Player follows its own setting the same way).
 
 The logo is a TV with a two-pronged aerial and an "on air" signal on its screen, drawn from one shape on a 100-unit grid
 in three places: `windows/SmartChannel.cs` (which also makes every icon: the Windows icon, the page's favicon, and the
@@ -118,6 +122,56 @@ marked down as "foreign commentary".
 it only shows anything on channels that actually send subtitles or closed captions (many UK channels do; plenty of IPTV
 feeds don't). When it's on, subtitles appear as soon as you land on a channel that has them.
 
+## On a computer: Smart Channel Player
+
+The smart channel itself on a Windows PC, Mac, Linux computer or Steam Deck, with the same picks, learning, banner,
+list and settings as the TV box, and the same phone/tablet app as its remote (at `http://<computer-ip>:8765/`). It is
+always the product edition: nothing personal inside, set up on first start right in its window.
+
+**Installing**
+- **Windows:** run `Smart Channel Player Setup.exe` and press **Install** (for the current user, no admin rights). It adds
+  Desktop and Start menu shortcuts and an entry in Settings → Apps; removing it there asks whether to delete your TV service
+  details and history too.
+- **Mac:** unzip `Smart Channel Player (Mac).zip` and drag the app to Applications. It isn't signed by Apple, so the first
+  time, right-click it and choose **Open**.
+- **Linux and Steam Deck:** unpack `Smart Channel Player (Linux).tar.gz` and run `Smart Channel Player/bin/Smart Channel Player`.
+  On the Steam Deck, in Desktop Mode, add that file to Steam with **Add a Non-Steam Game**; it then opens full screen in
+  Game Mode and works with the controller.
+
+Each download has its own Java inside; nothing else to install. It plays in Microsoft Edge, Google Chrome, Chromium or
+Brave (found by itself, also as a Flatpak on the Steam Deck), in an "app" window of its own with no tabs or address bar;
+Edge comes first on Windows as it plays the most sound and video formats. Closing the window quits the app.
+
+| Key | Controller | What it does |
+|---|---|---|
+| Page Up / Page Down (or N / B) | RB / LB | next pick / back to the previous one |
+| ▲ ▼ | D-pad, left stick | show the banner (in the list: choose) |
+| Enter | A | banner, then the expanded view; presses a button there |
+| ▶ / L | Y | the skip-order list (◀ closes it) |
+| Esc / Backspace | B | close what's open; with nothing open, stop (then Esc again quits) |
+| Space | X | pause / play |
+| + / − / M | RT / LT | volume up / down, mute |
+| S | View | subtitles on or off |
+| F, or double-click | | full screen |
+| O, or the gear (top right) | Menu | settings, preferences and what it has learned |
+
+The mouse works too: click for the banner, click the banner to expand it, click a list entry to watch it.
+
+**Good to know**
+- Most IPTV services allow **one stream at a time**: if the TV box and the computer use the same login, whichever starts
+  last wins. Smart Channel Player keeps to one connection itself and lets go of the old stream the moment it switches.
+- Browsers can't play every format a TV box can: channels using HEVC video or AC-3 (Dolby) sound may not play, mainly in
+  Chrome; Edge on Windows manages more. A channel that won't start counts as failed and the next pick plays, as on the box.
+- Settings, the guide and history live in `%LOCALAPPDATA%\Smart Channel Player` (Windows),
+  `~/Library/Application Support/Smart Channel Player` (Mac) or `~/.local/share/smart-channel-player` (Linux).
+  Options: `--fullscreen`, `--data <folder>`, `--no-window` (only the engine, for the phone/tablet app), `--stay` (keep
+  running after the window closes).
+
+**How it works:** the app runs the box's engine and web server on the computer. The player page (`/player`, this
+computer only) shows the video with [mpegts.js](https://github.com/xqq/mpegts.js) for plain streams and
+[hls.js](https://github.com/video-dev/hls.js) for playlists (both Apache 2.0, bundled), fetched through the app, which
+also lets the page show the same banner, list and keys as the TV.
+
 ## Setting up
 
 1. For the home edition: copy `config.example.json` → `config.json` and `profile.example.json` → `profile.json`, fill
@@ -148,13 +202,22 @@ feeds don't). When it's on, subtitles appear as soon as you land on a channel th
    has. If it can't find the box it asks for the address.
 
    Note: the home edition's APK has your `config.json` (IPTV login) and `profile.json` built in, so never share that file.
-   The product edition, the phone app and the Windows app contain nothing personal.
-6. Or open `http://<box-ip>:8765/` in any browser on a tablet or PC. In **Settings** you can add:
+   The product edition, the phone app, the Windows app and Smart Channel Player contain nothing personal.
+6. Smart Channel Player (needs JDK 17+ with `jpackage`, such as Java 21; Android Studio's own Java will do):
+   ```
+   gradle -p android :desktop:packageApp
+   ```
+   makes `android/desktop/build/package/Smart Channel Player` (a `.app` on a Mac), a ready-to-run app with its own Java.
+   Each system's package must be made on that system. On Windows, then pack it into the installer with
+   `powershell -ExecutionPolicy Bypass -File windows\build-player.ps1`. Or let GitHub build all three: **Actions → Smart
+   Channel Player → Run workflow** (it only runs when started by hand); the downloads appear on the run's page.
+   `gradle -p android :desktop:installDist` gives a quicker build to try (it uses the Java already on the computer).
+7. Or open `http://<box-ip>:8765/` in any browser on a tablet or PC. In **Settings** you can add:
    - a **TMDB** key (film posters and ratings): https://www.themoviedb.org/settings/api
    - an **Anthropic API** key and pick the model (Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5):
      https://platform.claude.com/settings/keys
 
-Keys are stored only on the box.
+Keys are stored only on the box (or the computer running Smart Channel Player).
 
 ---
 

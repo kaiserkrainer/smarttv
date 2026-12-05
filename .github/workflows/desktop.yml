@@ -1,0 +1,51 @@
+# Builds Smart Channel Player for Windows, Mac and Linux (Steam Deck too). Each system's package has to be made on that
+# system, so this uses GitHub's machines. It only runs when started by hand: Actions > Smart Channel Player > Run workflow.
+# The finished downloads appear at the bottom of the run's page.
+name: Smart Channel Player
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"          # comes with jpackage, which makes the self-contained app
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build the app (with its own Java inside)
+        run: gradle -p android :desktop:packageApp --console=plain
+
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: windows/build-player.ps1 -Package "android/desktop/build/package/Smart Channel Player"
+
+      - name: Mac zip
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent "android/desktop/build/package/Smart Channel Player.app" "Smart Channel Player (Mac).zip"
+
+      - name: Linux and Steam Deck archive
+        if: runner.os == 'Linux'
+        run: tar -czf "Smart Channel Player (Linux).tar.gz" -C android/desktop/build/package "Smart Channel Player"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-channel-player-${{ runner.os }}
+          path: |
+            windows/dist/Smart Channel Player Setup.exe
+            Smart Channel Player (Mac).zip
+            Smart Channel Player (Linux).tar.gz
+          if-no-files-found: error
