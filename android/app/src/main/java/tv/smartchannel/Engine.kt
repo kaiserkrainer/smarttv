@@ -75,14 +75,14 @@ object Engine {
     // ---------- history ----------
 
     data class Current(val id: Long, val started: Long, val streamId: Long, val channel: String, val title: String,
-                       val titleKey: String, val genre: String, val reason: String)
+                       val titleKey: String, val genre: String, val reason: String, val origKey: String = "")
 
     @Synchronized fun current(): Current? {
         val cid = db.meta("current") ?: return null
-        return db.readableDatabase.rawQuery("SELECT id, started, stream_id, channel, title, title_key, genre, reason FROM history WHERE id=? AND ended IS NULL",
+        return db.readableDatabase.rawQuery("SELECT id, started, stream_id, channel, title, title_key, genre, reason, orig_key FROM history WHERE id=? AND ended IS NULL",
             arrayOf(cid)).use { c ->
             if (c.moveToFirst()) Current(c.getLong(0), c.getLong(1), c.getLong(2), c.getString(3) ?: "", c.getString(4) ?: "",
-                c.getString(5) ?: "", c.getString(6) ?: "", c.getString(7) ?: "") else null
+                c.getString(5) ?: "", c.getString(6) ?: "", c.getString(7) ?: "", c.getString(8) ?: "") else null
         }
     }
 
@@ -124,7 +124,9 @@ object Engine {
         val since = (T.now() - RECENT).toString()
         val titles = db.keys("SELECT title_key FROM history WHERE started>? AND outcome IN ('next','never','watched')", since)
         val keys = db.keys("SELECT c.guide_key FROM history h JOIN channels c ON c.stream_id=h.stream_id WHERE h.started>? AND h.outcome='failed'", since)
-        current()?.let { titles += it.titleKey }
+        current()?.let { titles += it.titleKey; if (it.origKey.isNotEmpty()) titles += it.origKey }
+        // and the original-language titles of what was played or skipped lately (so its dubbed copy isn't offered next)
+        db.keys("SELECT orig_key FROM history WHERE started>? AND outcome IN ('next','never','watched') AND orig_key != ''", since).forEach { titles += it }
         val teams = Files.profile().optJSONObject("sports_teams")?.keys()?.asSequence()?.toList() ?: emptyList()
         db.readableDatabase.rawQuery("SELECT reason FROM history WHERE started>? AND outcome IN ('next','never')", arrayOf(since)).use { c ->
             while (c.moveToNext()) for (t in teams) if ("$t!" in (c.getString(0) ?: "")) titles += "team:${t.lowercase()}"
@@ -144,7 +146,7 @@ object Engine {
         return r.asSequence().filter { c ->
             c.guideKey !in keys && c.stop > now + 300 &&
                 (c.team.isEmpty() || "team:${c.team.lowercase()}" !in titles) &&
-                shows.none { e -> c.titleKey == e || Picker.contains(c.titleKey, e) || Picker.contains(e, c.titleKey) }
+                shows.none { e -> Picker.sameShow(c.titleKey, e) || Picker.sameShow(c.origKey, e) }
         }.take(n).toList()
     }
 
@@ -161,7 +163,8 @@ object Engine {
             if (t > now + 86400) return@repeat
             val c = Picker.candidates(db, titles, keys, r, t).firstOrNull() ?: return@repeat
             out += Slot(t, c)
-            titles = (titles + c.titleKey + if (c.team.isNotEmpty()) setOf("team:${c.team.lowercase()}") else emptySet()).toMutableSet()
+            titles = (titles + c.titleKey + (if (c.origKey.isNotEmpty()) setOf(c.origKey) else emptySet()) +
+                (if (c.team.isNotEmpty()) setOf("team:${c.team.lowercase()}") else emptySet())).toMutableSet()
             t = maxOf(c.stop, t + 900)
         }
         return out
@@ -223,6 +226,7 @@ object Engine {
         val id = db.writableDatabase.insert("history", null, ContentValues().apply {
             put("started", T.now()); put("stream_id", c.streamId); put("channel", c.channel); put("title", c.title)
             put("title_key", c.titleKey); put("genre", c.genre); put("outcome", "playing"); put("reason", c.why.joinToString("; "))
+            put("orig_key", c.origKey)
         })
         db.setMeta("current", id.toString()); db.setMeta("current_stop", c.stop.toString())
         db.setMeta("current_start", c.start.toString()); db.setMeta("current_key", c.guideKey)
@@ -259,6 +263,9 @@ object Engine {
         val cur = current()
         if (cur != null) db.writableDatabase.insertWithOnConflict("bans", null, ContentValues().apply {
             put("title_key", cur.titleKey); put("title", cur.title); put("created", T.now()) }, SQLiteDatabase.CONFLICT_REPLACE)
+        if (cur != null && cur.origKey.isNotEmpty() && cur.origKey != cur.titleKey)      // ban its original-language title too
+            db.writableDatabase.insertWithOnConflict("bans", null, ContentValues().apply {
+                put("title_key", cur.origKey); put("title", cur.title); put("created", T.now()) }, SQLiteDatabase.CONFLICT_REPLACE)
         close("never")
         val r = start()
         if (!r.optBoolean("ok")) ui?.stopPlayback()     // banned, and nothing else on: don't leave it playing

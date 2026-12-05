@@ -41,6 +41,8 @@ private val YELLOW = Color.rgb(255, 224, 102); private val CYAN = Color.rgb(41, 
 private val DISPLAY: Typeface = Typeface.create(Typeface.create("sans-serif-black", Typeface.NORMAL), Typeface.BOLD_ITALIC)
 private val SCRIPT: Typeface = Typeface.create("cursive", Typeface.BOLD)
 private val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+/** The gap of picture left round the banner: left, right and below (and above too when expanded). 40dp = 80px on a 1080p TV. */
+private const val GAP = 40f
 
 /** Text painted in 80s chrome (sky, a dark horizon line, then a sunset) with a dark outline for contrast. */
 class ChromeText(ctx: Context) : TextView(ctx) {
@@ -93,6 +95,11 @@ class PlayerActivity : Activity(), PlayerUi {
     private lateinit var upNext: TextView
     private lateinit var chNext: TextView
     private lateinit var chRow: LinearLayout
+    private lateinit var upRow: LinearLayout
+    private lateinit var nextBox: LinearLayout
+    private lateinit var bannerRow: LinearLayout
+    private lateinit var textCol: LinearLayout
+    private lateinit var spacer: View
     private lateinit var poster: android.widget.ImageView
     private lateinit var summary: TextView
     private lateinit var newTag: TextView
@@ -295,21 +302,25 @@ class PlayerActivity : Activity(), PlayerUi {
     // ---------- remote ----------
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (event.repeatCount > 0 && keyCode !in listOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) return true
         if (setupPanel.visibility == View.VISIBLE) return if (keyCode == KeyEvent.KEYCODE_BACK) { finish(); true } else true
         val listOpen = listPanel.visibility == View.VISIBLE
+        val bannerUp = banner.alpha > 0.1f
+        // holding a key only repeats while moving through the list (so holding ▲ can't zap through ten channels)
+        if (event.repeatCount > 0 && !(listOpen && (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN))) return true
         when (keyCode) {
-            // CH+/CH- on IPTV remotes; fast-forward/rewind on remotes without channel buttons (Fire TV, Google TV)
-            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT -> act { Engine.skip() }
-            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> act { Engine.back() }
+            // next/back pick: CH+/CH- on IPTV remotes, fast-forward/rewind on Fire TV and Google TV remotes,
+            // and ▲/▼ whenever no list or expanded banner is using them (as in IPTV apps)
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT -> zap(1)
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> zap(-1)
+            KeyEvent.KEYCODE_DPAD_UP -> when { listOpen -> moveSel(-1); expanded -> focusActions(false); else -> zap(1) }
+            KeyEvent.KEYCODE_DPAD_DOWN -> when { listOpen -> moveSel(1); expanded -> focusActions(true); else -> zap(-1) }
+            // ◀ ▶: along the buttons when expanded; ▶ opens the list (it slides in from the right), ◀ closes it
+            KeyEvent.KEYCODE_DPAD_LEFT -> when { listOpen -> hideList(); expanded -> moveAction(-1); bannerUp -> keepBanner(); else -> playing?.let { showBanner(it) } }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> when { listOpen -> {}; expanded -> moveAction(1); else -> showList() }
             KeyEvent.KEYCODE_PROG_RED -> if (expanded) { collapseBanner(); act { Engine.wrongGuide() } } else act { Engine.never() }
             KeyEvent.KEYCODE_PROG_GREEN -> act { Engine.like() }
             KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_MENU -> if (listOpen) hideList() else showList()
-            KeyEvent.KEYCODE_DPAD_RIGHT -> if (expanded && !listOpen) moveAction(1) else if (listOpen) hideList() else showList()
             KeyEvent.KEYCODE_PROG_BLUE -> act { Engine.stop(openMyTvOnline = true) }
-            KeyEvent.KEYCODE_DPAD_LEFT -> if (expanded && !listOpen) moveAction(-1) else if (listOpen) hideList() else playing?.let { showBanner(it) }
-            KeyEvent.KEYCODE_DPAD_UP -> if (listOpen) moveSel(-1) else playing?.let { showBanner(it) }
-            KeyEvent.KEYCODE_DPAD_DOWN -> if (listOpen) moveSel(1) else playing?.let { showBanner(it) }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_GUIDE ->
                 if (listOpen) { val c = listItems.getOrNull(listSel); hideList(); if (c != null) act { Engine.close("next"); Engine.start(c) } }
                 else if (banner.alpha < 0.1f) playing?.let { showBanner(it) }
@@ -351,8 +362,9 @@ class PlayerActivity : Activity(), PlayerUi {
     private val hideBannerLater = Runnable { hideBanner() }
 
     private fun showBanner(c: Candidate) {
-        if (expanded) { expanded = false; summary.maxLines = 2; why.maxLines = 1; episodeDesc.visibility = View.GONE
+        if (expanded) { expanded = false; episodeDesc.visibility = View.GONE
             legendRedLabel?.text = "never"; legendOkLabel.text = "more info"; actionSel = -1; actionRow.visibility = View.GONE }
+        layoutFor(false)
         title.text = c.title
         val now = T.now()
         sub.text = "${c.channel}  ·  ${T.hm(c.start)}–${T.hm(c.stop)}"
@@ -389,6 +401,7 @@ class PlayerActivity : Activity(), PlayerUi {
             val text = (if (meta.isNotEmpty()) meta.joinToString("  ·  ") + "   —   " else "") + info.summary
             if (text.isNotBlank()) { summary.text = text; summary.visibility = View.VISIBLE }
             newTag.visibility = if (ShowInfo.isNewEpisode(info, c.start)) View.VISIBLE else View.GONE
+            fitBannerSoon()
         }
     }
 
@@ -399,10 +412,10 @@ class PlayerActivity : Activity(), PlayerUi {
     private fun buildLegend(): LinearLayout {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val labelColor = if (look.retro) Color.rgb(225, 215, 245) else look.text2
-        fun label(t: String) = TextView(this).apply { text = t; textSize = 14f; setTextColor(labelColor); setPadding(dpi(6f), 0, dpi(18f), 0) }
+        fun label(t: String) = TextView(this).apply { text = t; textSize = 13f; setTextColor(labelColor); setPadding(dpi(6f), 0, dpi(16f), 0) }
         fun key(t: String) = TextView(this).apply {
-            text = t; textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(if (look.retro) Color.WHITE else look.text)
-            setPadding(dpi(8f), dpi(3f), dpi(8f), dpi(3f))
+            text = t; textSize = 11f; typeface = Typeface.DEFAULT_BOLD; setTextColor(if (look.retro) Color.WHITE else look.text)
+            setPadding(dpi(7f), dpi(2f), dpi(7f), dpi(2f))
             background = GradientDrawable().apply { cornerRadius = dp(6f); setColor(look.keyBg); setStroke(dpi(1f), look.keyStroke) } }
         val ring = if (look.id == "white") Color.argb(90, 0, 0, 0) else Color.argb(200, 255, 255, 255)
         fun dot(c: Int) = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dpi(if (look.retro) 2f else 1f), ring) } }
@@ -414,10 +427,63 @@ class PlayerActivity : Activity(), PlayerUi {
         row.addView(key("OK")); legendOkLabel = label("more info"); row.addView(legendOkLabel)
         legendRedLabel = null
         if (colourKeys) for ((c, t) in listOf(RED to "never", GREEN to "like", YEL to "list", BLUE to "stop")) {
-            row.addView(dot(c), LinearLayout.LayoutParams(dpi(16f), dpi(16f)))
+            row.addView(dot(c), LinearLayout.LayoutParams(dpi(14f), dpi(14f)))
             val l = label(t); row.addView(l); if (c == RED) legendRedLabel = l
         } else { row.addView(key("☰")); row.addView(label("list")) }
         return row
+    }
+
+    /**
+     * Collapsed: a compact card in the bottom 40% of the screen, "up next" and "CH+" side by side.
+     * Expanded: a full-height card with the same gap of picture on all four sides; the details at the top, the buttons and
+     * key hints at the bottom, "up next" and "CH+" stacked three deep, and a larger poster in the middle.
+     */
+    private fun layoutFor(full: Boolean) {
+        val card = full && !look.retro
+        (banner.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            lp.height = if (card) MATCH_PARENT else WRAP_CONTENT
+            lp.topMargin = if (card) dpi(GAP) else 0
+            banner.layoutParams = lp
+        }
+        bannerRow.layoutParams = (bannerRow.layoutParams as LinearLayout.LayoutParams).apply { height = if (card) MATCH_PARENT else WRAP_CONTENT }
+        textCol.layoutParams = (textCol.layoutParams as LinearLayout.LayoutParams).apply { height = if (card) MATCH_PARENT else WRAP_CONTENT }
+        spacer.layoutParams = (spacer.layoutParams as LinearLayout.LayoutParams).apply { weight = if (card) 1f else 0f }
+        poster.layoutParams = (poster.layoutParams as LinearLayout.LayoutParams).apply {
+            width = dpi(if (full) 118f else 80f); height = dpi(if (full) 174f else 118f); marginEnd = dpi(if (full) 26f else 20f) }
+        nextBox.orientation = if (full) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        upRow.layoutParams = (upRow.layoutParams as LinearLayout.LayoutParams).apply {
+            width = if (full) MATCH_PARENT else 0; weight = if (full) 0f else 1f }
+        chRow.layoutParams = (chRow.layoutParams as LinearLayout.LayoutParams).apply {
+            width = if (full) MATCH_PARENT else 0; weight = if (full) 0f else 1f
+            marginStart = if (full) 0 else dpi(20f); topMargin = if (full) dpi(6f) else 0 }
+        upNext.maxLines = if (full) 3 else 1; chNext.maxLines = if (full) 3 else 1
+        summary.maxLines = if (full) (if (look.retro) 14 else 8) else 1
+        episodeDesc.maxLines = 4
+        banner.requestLayout()
+        fitBannerSoon()
+    }
+
+    private val fitLater = Runnable { fitBanner() }
+    private fun fitBannerSoon() { main.removeCallbacks(fitLater); main.post(fitLater) }
+
+    /**
+     * Keeps the banner inside its space so nothing is ever squashed or cut off: the bottom 40% of the screen (gap
+     * included) when collapsed, the whole screen less the gap above and below when expanded. Trims the longest text first.
+     */
+    private fun fitBanner() {
+        val screenH = overlay.height.takeIf { it > 0 } ?: return
+        val w = banner.width.takeIf { it > 0 } ?: (overlay.width - 2 * dpi(GAP))
+        val maxH = if (expanded) screenH - 2 * dpi(GAP) else (screenH * 0.4f).toInt() - dpi(GAP)
+        val ws = View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY)
+        val hs = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        fun tooTall(): Boolean { banner.measure(ws, hs); return banner.measuredHeight > maxH }
+        if (!tooTall()) return
+        while (summary.visibility == View.VISIBLE && summary.maxLines > 1 && tooTall()) summary.maxLines = summary.maxLines - 1
+        while (episodeDesc.visibility == View.VISIBLE && episodeDesc.maxLines > 1 && tooTall()) episodeDesc.maxLines = episodeDesc.maxLines - 1
+        if (episodeDesc.visibility == View.VISIBLE && tooTall()) episodeDesc.visibility = View.GONE
+        while (upNext.maxLines > 1 && tooTall()) { upNext.maxLines = upNext.maxLines - 1; chNext.maxLines = chNext.maxLines - 1 }
+        if (summary.visibility == View.VISIBLE && tooTall()) summary.visibility = View.GONE
+        banner.requestLayout()
     }
 
     /** ◀ ▶ in the expanded banner: choose one of its buttons (OK then does it). */
@@ -427,6 +493,23 @@ class PlayerActivity : Activity(), PlayerUi {
         renderActions()
         main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 30_000)
     }
+
+    private fun focusActions(on: Boolean) {
+        if (on && actionSel < 0) actionSel = 0
+        if (!on) actionSel = -1
+        legendOkLabel.text = if (actionSel >= 0) "select" else "less"
+        renderActions()
+        main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 30_000)
+    }
+
+    /** Next/back pick from the remote; closes anything open so the new programme's banner shows cleanly. */
+    private fun zap(d: Int) {
+        if (listPanel.visibility == View.VISIBLE) hideList()
+        if (expanded) collapseBanner()
+        act { if (d > 0) Engine.skip() else Engine.back() }
+    }
+
+    private fun keepBanner() { main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, if (expanded) 30_000 else 7000) }
 
     private fun renderActions() {
         for (i in 0 until actionRow.childCount) (actionRow.getChildAt(i) as TextView).apply {
@@ -440,22 +523,23 @@ class PlayerActivity : Activity(), PlayerUi {
     private fun expandBanner() {
         val c = playing ?: return
         expanded = true
-        summary.maxLines = if (look.retro) 14 else 5; why.maxLines = 3
-        episodeDesc.maxLines = 3; episodeDesc.ellipsize = android.text.TextUtils.TruncateAt.END
+        layoutFor(true)
         val ep = c.descr.trim()
         if (ep.isNotEmpty() && !summary.text.contains(ep.take(40))) { episodeDesc.text = "This episode: $ep"; episodeDesc.visibility = View.VISIBLE }
         if (summary.text.isNullOrBlank() && ep.isEmpty()) { summary.text = "No description in the guide for this one."; summary.visibility = View.VISIBLE }
         legendRedLabel?.text = "wrong show?"; legendOkLabel.text = "less"
         actionSel = -1; renderActions(); actionRow.visibility = View.VISIBLE
         fillNextLines(true)
+        fitBannerSoon()
         main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 30_000)
     }
 
     private fun collapseBanner() {
         expanded = false
-        summary.maxLines = 2; why.maxLines = 1; episodeDesc.visibility = View.GONE
+        episodeDesc.visibility = View.GONE
         legendRedLabel?.text = "never"; legendOkLabel.text = "more info"
         actionSel = -1; actionRow.visibility = View.GONE
+        layoutFor(false)
         if (playing != null) fillNextLines(false)
         main.removeCallbacks(hideBannerLater); main.postDelayed(hideBannerLater, 7000)
     }
@@ -475,7 +559,8 @@ class PlayerActivity : Activity(), PlayerUi {
                     upNext.text = sched.joinToString("\n") { fit("${T.hm(it.at)}   ${it.c.title}" + if (many) "  ·  ${shortChannel(it.c.channel)}" else "", 64) }
                     chNext.text = skip.joinToString("\n") { fit("${it.title}  ·  ${shortChannel(it.channel)}", 64) }
                 }
-                chRow.visibility = if (skip.isEmpty()) View.GONE else View.VISIBLE
+                chRow.visibility = if (skip.isEmpty()) View.INVISIBLE else View.VISIBLE
+                fitBannerSoon()
             }
         }
     }
@@ -560,92 +645,102 @@ class PlayerActivity : Activity(), PlayerUi {
         overlay.removeAllViews()
         switchingAnim?.cancel()
 
-        // banner along the bottom: a full-width glow in the Retro look, a floating card in the others
+        // banner: a floating card in the calm looks, with the same gap of picture left, right and below (and above too when
+        // expanded); a full-width glow in the Retro look
+        val gap = dpi(GAP)
         banner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; alpha = 0f
             if (retro) {
-                setPadding(dpi(48f), dpi(22f), dpi(48f), dpi(26f))
+                setPadding(dpi(48f), dpi(18f), dpi(48f), dpi(18f))
                 background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
                     intArrayOf(Color.argb(245, 10, 2, 32), Color.argb(225, 22, 4, 52), Color.argb(0, 22, 4, 52)))
             } else {
-                setPadding(dpi(28f), dpi(22f), dpi(28f), dpi(20f))
-                background = GradientDrawable().apply { cornerRadius = dp(18f); setColor(look.panel); setStroke(dpi(1f), look.panelStroke) }
+                setPadding(dpi(22f), dpi(14f), dpi(22f), dpi(14f))
+                // the card's colour fades towards the top (half as solid there) so more of the picture shows through; the border stays
+                val half = Color.argb(Color.alpha(look.panel) / 2, Color.red(look.panel), Color.green(look.panel), Color.blue(look.panel))
+                background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(look.panel, half)).apply {
+                    cornerRadius = dp(18f); setStroke(dpi(1f), look.panelStroke) }
                 elevation = dp(6f)
             }
         }
         if (retro) {
             val neon = View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.TRANSPARENT, MAGENTA, CYAN, Color.TRANSPARENT)) }
-            banner.addView(neon, LinearLayout.LayoutParams(MATCH_PARENT, dpi(2f)).apply { bottomMargin = dpi(14f) })
+            banner.addView(neon, LinearLayout.LayoutParams(MATCH_PARENT, dpi(2f)).apply { bottomMargin = dpi(12f) })
         }
-        val bannerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        bannerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }   // artwork centred beside the text
         poster = android.widget.ImageView(this).apply {
             scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.GONE
-            background = GradientDrawable().apply { cornerRadius = dp(if (retro) 12f else 10f); setColor(Color.argb(120, 0, 0, 0))
+            background = GradientDrawable().apply { cornerRadius = dp(if (retro) 12f else 8f); setColor(Color.argb(120, 0, 0, 0))
                 if (retro) setStroke(dpi(2f), MAGENTA) }
             if (retro) setPadding(dpi(2f), dpi(2f), dpi(2f), dpi(2f))
             clipToOutline = true; elevation = dp(if (retro) 8f else 2f)
         }
-        bannerRow.addView(poster, LinearLayout.LayoutParams(dpi(118f), dpi(172f)).apply { marginEnd = dpi(24f) })
-        val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bannerRow.addView(poster, LinearLayout.LayoutParams(dpi(80f), dpi(118f)).apply { marginEnd = dpi(20f) })
+        textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bannerRow.addView(textCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        banner.addView(bannerRow)
+        banner.addView(bannerRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = if (retro) Gravity.BOTTOM else Gravity.CENTER_VERTICAL }
         if (retro) {
-            top.addView(TextView(this).apply { text = "Smart"; typeface = SCRIPT; textSize = 26f; setTextColor(PINK); setShadowLayer(16f, 0f, 0f, MAGENTA)
-                setPadding(0, 0, dpi(14f), dpi(6f)) })
-            title = ChromeText(this).apply { typeface = DISPLAY; textSize = 40f; maxLines = 1; setShadowLayer(18f, 0f, 3f, Color.argb(160, 255, 95, 162)) }
+            top.addView(TextView(this).apply { text = "Smart"; typeface = SCRIPT; textSize = 24f; setTextColor(PINK); setShadowLayer(16f, 0f, 0f, MAGENTA)
+                setPadding(0, 0, dpi(14f), dpi(4f)) })
+            title = ChromeText(this).apply { typeface = DISPLAY; textSize = 32f; maxLines = 1; setShadowLayer(18f, 0f, 3f, Color.argb(160, 255, 95, 162)) }
         } else {
-            top.addView(LogoView(this, look.accent), LinearLayout.LayoutParams(dpi(30f), dpi(30f)).apply { marginEnd = dpi(14f) })
-            title = TextView(this).apply { typeface = MEDIUM; textSize = 32f; maxLines = 1; setTextColor(look.text)
+            top.addView(LogoView(this, look.accent), LinearLayout.LayoutParams(dpi(24f), dpi(24f)).apply { marginEnd = dpi(12f) })
+            title = TextView(this).apply { typeface = MEDIUM; textSize = 24f; maxLines = 1; setTextColor(look.text)
                 ellipsize = android.text.TextUtils.TruncateAt.END }
         }
         top.addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         clock = TextView(this).apply {
-            if (retro) { typeface = Typeface.MONOSPACE; textSize = 24f; setTextColor(CYAN); setShadowLayer(14f, 0f, 0f, CYAN) }
-            else { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); textSize = 24f; setTextColor(look.muted) }
+            if (retro) { typeface = Typeface.MONOSPACE; textSize = 20f; setTextColor(CYAN); setShadowLayer(14f, 0f, 0f, CYAN) }
+            else { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); textSize = 20f; setTextColor(look.muted) }
             text = T.localHm() }
         top.addView(clock)
         textCol.addView(top)
-        newTag = TextView(this).apply { text = "NEW EPISODE"; textSize = 11f; letterSpacing = 0.18f
-            typeface = Typeface.DEFAULT_BOLD; visibility = View.GONE; setPadding(dpi(8f), dpi(3f), dpi(8f), dpi(3f))
+        newTag = TextView(this).apply { text = "NEW EPISODE"; textSize = 10f; letterSpacing = 0.18f
+            typeface = Typeface.DEFAULT_BOLD; visibility = View.GONE; setPadding(dpi(7f), dpi(2f), dpi(7f), dpi(2f))
             if (retro) { setTextColor(Color.WHITE); background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(MAGENTA, ORANGE)).apply { cornerRadius = dp(6f) } }
             else { setTextColor(look.accentInk); background = GradientDrawable().apply { cornerRadius = dp(5f); setColor(look.accent) } } }
-        textCol.addView(newTag, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(6f) })
-        sub = TextView(this).apply { textSize = 18f
+        textCol.addView(newTag, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
+        sub = TextView(this).apply { textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             if (retro) { setTextColor(CYAN); setShadowLayer(10f, 0f, 0f, Color.argb(160, 41, 240, 255)) } else setTextColor(look.accentText) }
-        textCol.addView(sub, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
-        summary = TextView(this).apply { textSize = 15f; setTextColor(look.text2); maxLines = 2
+        textCol.addView(sub, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(2f) })
+        summary = TextView(this).apply { textSize = 14f; setTextColor(look.text2); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END; visibility = View.GONE; setLineSpacing(0f, 1.1f) }
-        textCol.addView(summary, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(6f) })
-        episodeDesc = TextView(this).apply { textSize = 15f; setTextColor(if (retro) Color.rgb(255, 236, 200) else look.text2); visibility = View.GONE
-            setLineSpacing(0f, 1.15f) }
-        textCol.addView(episodeDesc, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(8f) })
-        why = TextView(this).apply { textSize = 14f; setTextColor(if (retro) Color.rgb(255, 211, 244) else look.muted); maxLines = 1 }
-        textCol.addView(why, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(6f) })
+        textCol.addView(summary, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(3f) })
+        episodeDesc = TextView(this).apply { textSize = 14f; setTextColor(if (retro) Color.rgb(255, 236, 200) else look.text2); visibility = View.GONE
+            setLineSpacing(0f, 1.1f); ellipsize = android.text.TextUtils.TruncateAt.END }
+        textCol.addView(episodeDesc, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(6f) })
+        why = TextView(this).apply { visibility = View.GONE }       // the reasons for a pick are shown in the app, not on the TV
+        // expanded: pushes what follows to the bottom of the full-height card
+        spacer = View(this)
+        textCol.addView(spacer, LinearLayout.LayoutParams(MATCH_PARENT, 0, 0f))
         bar = SunsetBar(this, look)
-        textCol.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dpi(if (retro) 8f else 4f)).apply { topMargin = dpi(14f) })
-        // "up next" and "CH+": in the calm looks a small label column on the left, the lines beside it
-        fun labelView(t: String) = TextView(this).apply { text = t; textSize = 15f; setTextColor(look.muted); visibility = if (retro) View.GONE else View.VISIBLE }
-        upNext = TextView(this).apply { textSize = 16f
+        textCol.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dpi(if (retro) 6f else 4f)).apply { topMargin = dpi(8f) })
+        // "up next" and "CH+": side by side when collapsed, stacked (three of each) when expanded
+        fun labelView(t: String) = TextView(this).apply { text = t; textSize = 14f; setTextColor(look.muted); visibility = if (retro) View.GONE else View.VISIBLE }
+        upNext = TextView(this).apply { textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             if (retro) { setTextColor(YELLOW); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setShadowLayer(10f, 0f, 0f, Color.argb(180, 255, 224, 102)) }
             else { setTextColor(look.text); setLineSpacing(0f, 1.1f) } }
-        val upRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
-            addView(labelView("Up next"), LinearLayout.LayoutParams(dpi(96f), WRAP_CONTENT)); addView(upNext) }
-        textCol.addView(upRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
-        chNext = TextView(this).apply { textSize = 16f
+        upRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL
+            addView(labelView("Up next"), LinearLayout.LayoutParams(dpi(70f), WRAP_CONTENT)); addView(upNext, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
+        chNext = TextView(this).apply { textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             if (retro) { setTextColor(PINK); typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setShadowLayer(10f, 0f, 0f, Color.argb(170, 255, 43, 214)) }
             else { setTextColor(look.text); setLineSpacing(0f, 1.1f) } }
         chRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
-            addView(labelView("CH+"), LinearLayout.LayoutParams(dpi(96f), WRAP_CONTENT)); addView(chNext) }
-        textCol.addView(chRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(4f) })
+            addView(labelView("CH+"), LinearLayout.LayoutParams(dpi(70f), WRAP_CONTENT)); addView(chNext, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
+        nextBox = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        nextBox.addView(upRow, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        nextBox.addView(chRow, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dpi(20f) })
+        textCol.addView(nextBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dpi(8f) })
         actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
-        for ((label, _) in actions) actionRow.addView(TextView(this).apply { text = label; textSize = 15f; typeface = MEDIUM
-            setPadding(dpi(16f), dpi(8f), dpi(16f), dpi(8f)) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dpi(10f) })
-        textCol.addView(actionRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(14f) })
-        textCol.addView(buildLegend(), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(14f) })
+        for ((label, _) in actions) actionRow.addView(TextView(this).apply { text = label; textSize = 14f; typeface = MEDIUM
+            setPadding(dpi(14f), dpi(7f), dpi(14f), dpi(7f)) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dpi(10f) })
+        textCol.addView(actionRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(12f) })
+        textCol.addView(buildLegend(), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dpi(8f) })
         overlay.addView(banner, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
-            if (!retro) { leftMargin = dpi(40f); rightMargin = dpi(40f); bottomMargin = dpi(28f) } })
+            if (!retro) { leftMargin = gap; rightMargin = gap; bottomMargin = gap } })
+        expanded = false; actionSel = -1
 
         // "switching" sign
         switching = TextView(this).apply {

@@ -94,16 +94,18 @@ for your sports; details for titles nobody else knows; schedules for Lithuanian 
 
 | Button | What it does |
 |---|---|
-| CH+ / CH− (or ⏩ / ⏪ on Fire TV and Google TV remotes) | next pick / back to the previous one |
-| OK or Info | show the banner (with what plays next and what CH+ would switch to); press again for the full episode details and the next three of each |
+| CH+ / CH−, ⏩ / ⏪, or ▲ / ▼ | next pick / back to the previous one (▲ ▼ do this whenever no list or expanded banner is open, as in IPTV apps) |
+| OK or Info | show the banner (what plays next and what CH+ would switch to); press again for the expanded view with the full details and the next three of each |
+| ▶, Yellow or ☰ (menu) | the skip-order list (▲▼ choose, OK watch, ◀ or Back close) |
+| In the expanded view | ▼ onto the buttons, ◀ ▶ along them (Like, Never again, Wrong show?, Stop), OK presses one, ▲ back off them, Back closes |
 | Red | never show this again (while the banner is expanded: this channel's guide is wrong) |
 | Green | like |
-| Yellow, ▶ or ☰ (menu) | the skip-order list (▲▼ choose, OK watch) |
-| ◀ ▶ then OK, in the expanded banner | Like, Never again, Wrong show? or Stop (for remotes without colour buttons) |
 | Blue | stop and go back to the IPTV app |
 | Subtitles / CC (if the remote has one) | subtitles on or off |
 
-The key hints on the banner follow the remote: CH+/CH− and the colour dots on remotes that have them, ⏩/⏪ and ☰
+The banner sits in the bottom 40% of the screen with a gap of picture left, right and below; the expanded view keeps the
+same gap on all four sides and trims long descriptions to fit. Holding a key only repeats in the list, so holding ▲ can't
+zap through ten channels. The key hints on the banner follow the remote: CH+/CH− and the colour dots on remotes that have them, ⏩/⏪ and ☰
 otherwise. If there's nothing else worth switching to, Next stays on the current programme.
 
 **Soundtracks:** where a channel carries more than one, the player picks English (Lithuanian on Lithuanian channels). It

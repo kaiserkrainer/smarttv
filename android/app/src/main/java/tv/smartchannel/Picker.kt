@@ -10,6 +10,7 @@ data class Candidate(
     val score: Double, val why: List<String>, val title: String, val titleKey: String, val genre: String,
     val descr: String, val channel: String, val streamId: Long, val guideKey: String, val start: Long, val stop: Long,
     val region: String, val team: String,
+    val origKey: String = "",   // the original-language title (Lithuanian guides give it): "Vienas namuose" -> "home alone"
 )
 
 /** Rule-based picker: a straight port of picker.py so the box behaves exactly like the PC version. */
@@ -55,11 +56,26 @@ object Picker {
         return if (a <= b) md in a..b else (md >= a || md <= b)
     }
 
+    /**
+     * A match stream named with a date: today's counts; yesterday's only before 08:00 (an evening game in the US can still
+     * be on here then); tomorrow's only from 16:00 (a game dated in a time zone ahead of ours). Any other day is over or
+     * hasn't started.
+     */
+    private fun dateOk(d: LocalDate, today: LocalDate, at: Long): Boolean {
+        val hour = Instant.ofEpochSecond(at).atZone(T.LT).hour
+        return when (d.toEpochDay() - today.toEpochDay()) {
+            0L -> true
+            -1L -> hour < 8
+            1L -> hour >= 16
+            else -> false
+        }
+    }
+
     private fun eventIsToday(name: String, at: Long): Boolean {
         val today = Instant.ofEpochSecond(at).atZone(T.LT).toLocalDate()
         Regex("(20\\d\\d)-(\\d\\d)-(\\d\\d)").find(name)?.let {
             val d = runCatching { LocalDate.of(it.groupValues[1].toInt(), it.groupValues[2].toInt(), it.groupValues[3].toInt()) }.getOrNull() ?: return false
-            return kotlin.math.abs(d.toEpochDay() - today.toEpochDay()) <= 1
+            return dateOk(d, today, at)
         }
         val m = Regex("\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+(\\d{1,2})\\b", RegexOption.IGNORE_CASE).find(name)
             ?: Regex("\\b(\\d{1,2})\\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\b", RegexOption.IGNORE_CASE).find(name)
@@ -67,7 +83,7 @@ object Picker {
             val (a, b) = m.groupValues[1] to m.groupValues[2]
             val (mon, day) = if (a[0].isDigit()) MONTHS.indexOf(b.take(3).lowercase()) + 1 to a.toInt() else MONTHS.indexOf(a.take(3).lowercase()) + 1 to b.toInt()
             val d = runCatching { LocalDate.of(today.year, mon, day) }.getOrNull() ?: return false
-            return kotlin.math.abs(d.toEpochDay() - today.toEpochDay()) <= 1
+            return dateOk(d, today, at)
         }
         return true
     }
@@ -78,7 +94,10 @@ object Picker {
 
     private fun teamHit(text: String, pats: List<Pair<String, Regex>>): String = pats.firstOrNull { it.second.containsMatchIn(text) }?.first ?: ""
 
-    private class Res(var score: Double, val why: MutableList<String>, val tk: String, val region: String, val team: String)
+    /** True when two title keys name the same show (exactly, or one contains the other as whole words). */
+    fun sameShow(a: String, b: String) = a.isNotEmpty() && b.isNotEmpty() && (a == b || contains(a, b) || contains(b, a))
+
+    private class Res(var score: Double, val why: MutableList<String>, val tk: String, val region: String, val team: String, val otk: String = "")
 
     fun candidates(db: Db, excludeTitles: Set<String> = emptySet(), excludeKeys: Set<String> = emptySet(),
                    rng: Random = Random.Default, at: Long? = null): List<Candidate> {
@@ -199,15 +218,16 @@ object Picker {
             }
             if (source.isNotEmpty() && source != "provider") why += "guide from $source"
             score += rng.nextDouble(-0.75, 0.75)
-            return Res(score, why, tk, region, team)
+            return Res(score, why, tk, region, team, otk)
         }
 
         val out = mutableListOf<Candidate>()
         val showExcl = excludeTitles.filterNot { it.startsWith("team:") }.toSet() + bans
         fun add(res: Res, title: String, genre: String, descr: String, channel: String, streamId: Long, guideKey: String, start: Long, stop: Long) {
             if (res.tk.isEmpty() || guideKey in excludeKeys) return
-            if (showExcl.any { res.tk == it || contains(res.tk, it) || contains(it, res.tk) }) return
-            out += Candidate(Math.round(res.score * 100) / 100.0, res.why, title, res.tk, genre, descr, channel, streamId, guideKey, start, stop, res.region, res.team)
+            // a show counts as the same under its own title or its original-language one (a film dubbed on another channel)
+            if (showExcl.any { sameShow(res.tk, it) || (res.otk.isNotEmpty() && sameShow(res.otk, it)) }) return
+            out += Candidate(Math.round(res.score * 100) / 100.0, res.why, title, res.tk, genre, descr, channel, streamId, guideKey, start, stop, res.region, res.team, res.otk)
         }
 
         // 1. channels with a guide
@@ -267,6 +287,7 @@ object Picker {
         }
 
         val seen = mutableSetOf<String>()
-        return out.sortedByDescending { it.score }.filter { seen.add(if (it.team.isNotEmpty()) "team:${it.team}" else it.titleKey) }
+        // one entry per show: the same film in English and dubbed (or on several channels) keeps only its best copy
+        return out.sortedByDescending { it.score }.filter { seen.add(if (it.team.isNotEmpty()) "team:${it.team}" else it.origKey.ifEmpty { it.titleKey }) }
     }
 }

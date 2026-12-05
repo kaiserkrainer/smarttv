@@ -121,7 +121,7 @@ object Net {
     }
 }
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 6) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 7) {
     override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
     override fun onCreate(db: SQLiteDatabase) {
         listOf(
@@ -141,7 +141,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 6) {
             """CREATE TABLE title_info (title_key TEXT PRIMARY KEY, title TEXT, kind TEXT, first_year INTEGER, genres TEXT,
                christmas INTEGER, quality INTEGER, updated INTEGER)""",
         ).forEach { db.execSQL(it) }
-        onUpgrade(db, 1, 6)
+        onUpgrade(db, 1, 7)
     }
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
         if (o < 2) db.execSQL("""CREATE TABLE IF NOT EXISTS show_info (title_key TEXT PRIMARY KEY, found INTEGER, fetched INTEGER,
@@ -153,6 +153,8 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 6) {
         if (o < 5) db.execSQL("CREATE TABLE IF NOT EXISTS channel_audio (stream_id INTEGER PRIMARY KEY, langs TEXT, seen INTEGER)")
         // channels from a playlist link (M3U) keep their own stream link
         if (o < 6) db.execSQL("ALTER TABLE channels ADD COLUMN url TEXT")
+        // what was played, under its original-language title too (so the dubbed copy isn't offered straight after)
+        if (o < 7) db.execSQL("ALTER TABLE history ADD COLUMN orig_key TEXT DEFAULT ''")
     }
 
     fun meta(k: String): String? = readableDatabase.rawQuery("SELECT v FROM meta WHERE k=?", arrayOf(k)).use {
