@@ -45,6 +45,7 @@ private val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NOR
 private const val GAP = 40f
 /** The small gap from the edge of the screen (about 1 cm on a typical TV): below the banner, above it too when expanded, and round the list. */
 private const val EDGE = 10f
+private const val PANEL_W = 470f       // the side panel (the skip-order list / the history), in dp
 
 /** Text painted in 80s chrome (sky, a dark horizon line, then a sunset) with a dark outline for contrast. */
 class ChromeText(ctx: Context) : TextView(ctx) {
@@ -137,15 +138,26 @@ class PlayerActivity : Activity(), PlayerUi {
     private var expanded = false
     @Volatile private var subsOn = false
     @Volatile private var subsAvailable = false
+    @Volatile private var captionsSeen = false      // captions have actually come through on this channel
+    private var santaSubs: androidx.media3.ui.SubtitleView? = null
     private val posterCache = android.util.LruCache<String, android.graphics.Bitmap>(24)
     private lateinit var clock: TextView
     private lateinit var switching: TextView
     private lateinit var listPanel: LinearLayout
     private lateinit var listRows: LinearLayout
+    private lateinit var listHead: LinearLayout
     private lateinit var toast: TextView
     private var playing: Candidate? = null
     private var listItems: List<Candidate> = emptyList()
     private var listSel = 0
+    // the side panel shows either the skip-order list (yellow / guide / ▶) or the history (☰): one box, so opening one
+    // always closes the other, and the banner closes for either
+    private enum class Panel { PICKS, HISTORY }
+    private var panel = Panel.PICKS
+    private var historyItems: List<Engine.Past> = emptyList()
+    private var historyNext: Map<String, Pair<Long, String>> = emptyMap()
+    private lateinit var listTitle: TextView
+    private lateinit var listHint: TextView
     private var startTimeout: Runnable? = null
 
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
@@ -164,7 +176,13 @@ class PlayerActivity : Activity(), PlayerUi {
             .setBufferDurationsMs(2_000, 20_000, 400, 1_000)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
-        player = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(http)).setLoadControl(loadControl).build()
+        // North American channels carry their captions inside the video signal (CEA-608), and IPTV streams almost never
+        // announce them, so the stream reader is told to always look for them (it doesn't by default). DVB subtitles
+        // are found without this; teletext subtitles (some UK/European channels) the player can't read at all.
+        val extractors = androidx.media3.extractor.DefaultExtractorsFactory().setTsSubtitleFormats(listOf(
+            androidx.media3.common.Format.Builder().setSampleMimeType(androidx.media3.common.MimeTypes.APPLICATION_CEA608)
+                .setAccessibilityChannel(1).build()))
+        player = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors)).setLoadControl(loadControl).build()
         findViewById<PlayerView>(VIDEO_ID).player = player
         // Subtitles: remembered between channels; when on, the player picks a subtitle/caption track by itself wherever
         // the channel sends one (English preferred, unlabelled tracks accepted).
@@ -186,7 +204,12 @@ class PlayerActivity : Activity(), PlayerUi {
                 if (state == Player.STATE_BUFFERING) switching.visibility = View.VISIBLE
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                subsAvailable = tracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT }
+                // every channel now has a caption track (it's always looked for), so only count it once captions arrive;
+                // any other kind of subtitle track (DVB, a labelled one) counts straight away
+                subsAvailable = captionsSeen || tracks.groups.any { g ->
+                    g.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
+                        (0 until g.length).any { g.getTrackFormat(it).sampleMimeType != androidx.media3.common.MimeTypes.APPLICATION_CEA608 }
+                }
                 // note the soundtrack languages this channel carries (and which one is playing)
                 val audio = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
                 val langs = audio.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).language ?: "und" } }
@@ -197,6 +220,11 @@ class PlayerActivity : Activity(), PlayerUi {
             override fun onPlayerError(error: PlaybackException) {
                 clearTimeout(); thread { Engine.onPlaybackFailed() }
             }
+            override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) { fitHatFrame(size) }
+            override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+                if (cueGroup.cues.isNotEmpty()) { captionsSeen = true; subsAvailable = true }
+                santaSubs?.setCues(cueGroup.cues)                // in Santa mode the subtitles are drawn on top of it all
+            }
         })
         Engine.ui = this
         main.post(clockTick)
@@ -205,6 +233,7 @@ class PlayerActivity : Activity(), PlayerUi {
     override fun onResume() {
         super.onResume()
         Engine.ui = this
+        RemoteButtons.attach(this) { e -> boxButton(e) }
         val pend = Engine.takePending()
         if (pend != null) play(Net.streamUrl(pend.streamId), pend)
         else if (playing == null) thread {               // opened from the launcher: start the smart channel
@@ -253,10 +282,13 @@ class PlayerActivity : Activity(), PlayerUi {
         return android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888)
     }
 
+    override fun onPause() { RemoteButtons.detach(this); super.onPause() }
+
     override fun onStop() {
         super.onStop()
         // Leaving the screen (Home, or another app) stops the stream so MyTVOnline can use it.
         if (!isChangingConfigurations) {
+            setSantaHats(false, quiet = true)
             player.stop(); playing = null
             thread { Engine.close("stopped") }
             Engine.ui = null
@@ -265,10 +297,92 @@ class PlayerActivity : Activity(), PlayerUi {
 
     override fun onDestroy() { player.release(); main.removeCallbacksAndMessages(null); super.onDestroy() }
 
+    // ---------- buttons the box keeps (through RemoteButtons / the KeyWatcher accessibility service) ----------
+
+    /**
+     * On a Formuler IR1 remote: Guide (KEYCODE_12) opens or closes "Also on now", and the three programmable buttons
+     * (F1, F2, F3) switch subtitles, change the look and put Santa hats on faces. Only while this screen is showing;
+     * everywhere else the buttons stay the box's.
+     */
+    private fun boxButton(e: KeyEvent): Boolean {
+        if (e.keyCode !in setOf(KeyEvent.KEYCODE_12, KeyEvent.KEYCODE_F1, KeyEvent.KEYCODE_F2, KeyEvent.KEYCODE_F3)) return false
+        if (setupPanel.visibility == View.VISIBLE) return false
+        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) when (e.keyCode) {
+            KeyEvent.KEYCODE_12 -> if (listPanel.visibility == View.VISIBLE && panel == Panel.PICKS) hideList() else showList()
+            KeyEvent.KEYCODE_F1 -> toggleSubtitles()
+            KeyEvent.KEYCODE_F2 -> nextLook()
+            KeyEvent.KEYCODE_F3 -> setSantaHats(santa == null)
+        }
+        return true
+    }
+
+    /** The next look, in Settings order: black and gold, white and gold, Retro, Freakshake. Every app follows. */
+    private fun nextLook() = thread {
+        val looks = Settings.THEMES
+        val next = looks[(looks.indexOf(Settings.theme()) + 1).mod(looks.size)]
+        Settings.save(org.json.JSONObject().put("theme", next))
+        val name = mapOf("black" to "Black & gold", "white" to "White & gold", "retro" to "Retro 80s", "freakshake" to "Freakshake")[next] ?: next
+        main.post { themeChanged(); main.post { showToast("Look: $name") } }
+    }
+
+    private var santa: SantaHats? = null
+    private var hatFrame: AspectRatioFrameLayout? = null
+    private var festive: FestiveView? = null
+
+    /**
+     * Santa mode: hats on faces, snow settling along the bottom, and now and then Santa's sleigh, angels, a peeking
+     * reindeer/Santa/snowman, a gingerbread man or presents (see FestiveView), with sleigh bells and a fanfare.
+     * The video plays into a TextureView (so its picture can be read for faces) only while it's on.
+     */
+    private fun setSantaHats(on: Boolean, quiet: Boolean = false) {
+        val video = findViewById<PlayerView>(VIDEO_ID)
+        val root = video.parent as FrameLayout
+        if (on && santa == null) {
+            val frame = AspectRatioFrameLayout(this).apply { resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT }
+            val texture = android.view.TextureView(this)
+            val hats = HatView(this)
+            frame.addView(texture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            frame.addView(hats, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            root.addView(frame, root.indexOfChild(video) + 1, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
+            hatFrame = frame
+            fitHatFrame(player.videoSize)
+            player.setVideoTextureView(texture)
+            santa = SantaHats(texture, hats).also { it.start() }
+            // the snow, sleigh and reindeer go over the whole screen, under the banner and the list
+            festive = FestiveView(this).also { root.addView(it, root.indexOfChild(frame) + 1, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+            // the player's own subtitles are underneath the picture now, so they're shown up here instead, over the snow
+            santaSubs = androidx.media3.ui.SubtitleView(this).apply {
+                setUserDefaultStyle(); setUserDefaultTextSize(); setBottomPaddingFraction(0.08f)
+                setCues(player.currentCues.cues)
+            }.also { root.addView(it, root.indexOfChild(festive) + 1, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+            // Christmas means the Freakshake look: switch to it if it isn't on already
+            thread {
+                if (Settings.theme() != "freakshake") {
+                    Settings.save(org.json.JSONObject().put("theme", "freakshake"))
+                    main.post { themeChanged() }
+                }
+            }
+            if (!quiet) showToast("🎅  Ho ho ho! Santa mode on")
+        } else if (!on && santa != null) {
+            santa?.stop(); santa = null
+            video.player = null; video.player = player            // the picture goes back to the normal video view
+            hatFrame?.let { root.removeView(it) }; hatFrame = null
+            festive?.let { root.removeView(it) }; festive = null
+            santaSubs?.let { root.removeView(it) }; santaSubs = null
+            if (!quiet) showToast("Santa mode off")
+        }
+    }
+
+    private fun fitHatFrame(size: androidx.media3.common.VideoSize) {
+        if (size.height > 0) hatFrame?.setAspectRatio(size.width * size.pixelWidthHeightRatio / size.height)
+    }
+
     // ---------- PlayerUi ----------
 
     override fun play(url: String, c: Candidate) = main.post {
         playing = c
+        captionsSeen = false; subsAvailable = false
+        santaSubs?.setCues(emptyList())
         // where a channel carries several soundtracks: English, or Lithuanian on Lithuanian channels
         audioLangs = if (Names.prefix(c.channel) == "LT") arrayOf("lt", "lit") else arrayOf("en", "eng")
         applyTrackPrefs()
@@ -337,11 +451,19 @@ class PlayerActivity : Activity(), PlayerUi {
             KeyEvent.KEYCODE_DPAD_RIGHT -> when { listOpen -> {}; expanded -> moveAction(1); else -> showList() }
             KeyEvent.KEYCODE_PROG_RED -> if (expanded) { collapseBanner(); act { Engine.wrongGuide() } } else act { Engine.never() }
             KeyEvent.KEYCODE_PROG_GREEN -> act { Engine.like() }
-            KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_MENU -> if (listOpen) hideList() else showList()
+            KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_12 -> if (listOpen && panel == Panel.PICKS) hideList() else showList()
+            KeyEvent.KEYCODE_MENU -> if (listOpen && panel == Panel.HISTORY) hideList() else showHistory()
             KeyEvent.KEYCODE_PROG_BLUE -> act { Engine.stop(openMyTvOnline = true) }
-            KeyEvent.KEYCODE_GUIDE -> if (listOpen) hideList() else showList()
+            KeyEvent.KEYCODE_F1 -> toggleSubtitles()
+            KeyEvent.KEYCODE_F2 -> nextLook()
+            KeyEvent.KEYCODE_F3 -> setSantaHats(santa == null)
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO ->
-                if (listOpen) { val c = listItems.getOrNull(listSel); hideList(); if (c != null) act { Engine.close("next"); Engine.start(c) } }
+                if (listOpen && panel == Panel.HISTORY) historyItems.getOrNull(listSel)?.let { p ->
+                    if (p.onNow) { hideList(); act { Engine.returnTo(p) } }
+                    else showToast(historyNext[p.title.lowercase()]?.let { (at, ch) -> "${p.title} has ended. Next on ${whenText(at)}, ${shortChannel(ch)}" }
+                        ?: "${p.title} has ended, and isn't in the guide again yet.")
+                }
+                else if (listOpen) { val c = listItems.getOrNull(listSel); hideList(); if (c != null) act { Engine.close("next"); Engine.start(c) } }
                 else if (banner.alpha < 0.1f) playing?.let { showBanner(it) }
                 else if (!expanded) expandBanner()
                 else if (actionSel >= 0) { val a = actions[actionSel]; collapseBanner(); act { a.second() } }
@@ -377,6 +499,13 @@ class PlayerActivity : Activity(), PlayerUi {
             "ok" -> onKeyDown(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
             "back" -> onKeyDown(KeyEvent.KEYCODE_BACK, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
             "home" -> startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // Santa mode from the phone/tablet, and for trying it out: one of its pop-ups straight away
+            // (santa_sleigh, santa_rudolph, santa_santa, santa_snowman, santa_angels, santa_gingerbread, santa_presents,
+            // santa_trees, santa_bells, santa_lights, santa_holly; santa_drift fills up the snow along the bottom)
+            "santa" -> setSantaHats(santa == null)
+            "santa_flight" -> festive?.show("sleigh")
+            "santa_peek" -> festive?.show("rudolph")
+            else -> if (name.startsWith("santa_")) festive?.show(name.removePrefix("santa_"))
         }
     }
 
@@ -453,7 +582,8 @@ class PlayerActivity : Activity(), PlayerUi {
         if (colourKeys) for ((c, t) in listOf(RED to "never", GREEN to "like", YEL to "list", BLUE to "stop")) {
             row.addView(dot(c), LinearLayout.LayoutParams(dpi(14f), dpi(14f)))
             val l = label(t); row.addView(l); if (c == RED) legendRedLabel = l
-        } else { row.addView(key("☰")); row.addView(label("list")) }
+        } else { row.addView(key("▶")); row.addView(label("list")) }
+        row.addView(key("☰")); row.addView(label("history"))
         return row
     }
 
@@ -622,13 +752,26 @@ class PlayerActivity : Activity(), PlayerUi {
             toast.animate().alpha(0f).setStartDelay(3200).setDuration(400).start() }.start()
     }
 
-    // ---------- the skip-order list (yellow button) ----------
+    // ---------- the side panel: the skip-order list (yellow button) or the history (☰ menu button) ----------
 
-    private fun showList() {
+    private fun showList() = openPanel(Panel.PICKS)
+    private fun showHistory() = openPanel(Panel.HISTORY)
+
+    /**
+     * Opens the side panel with the skip-order list or the history. The banner closes first, so the panel never opens
+     * behind it; if the panel is already open with the other one, it just switches over.
+     */
+    private fun openPanel(which: Panel) {
         thread {
-            val items = Engine.picks(7)
+            val items = if (which == Panel.PICKS) Engine.picks(7) else emptyList()
+            val past = if (which == Panel.HISTORY) runCatching { Engine.history(15) }.getOrDefault(emptyList()) else emptyList()
             main.post {
-                listItems = items; listSel = 0; renderList()
+                panel = which; listItems = items; historyItems = past; historyNext = emptyMap(); listSel = 0
+                setListHeading(); renderList()
+                if (listPanel.visibility == View.VISIBLE) {          // already open (or closing): stay open, showing this one
+                    listPanel.animate().cancel(); listPanel.animate().translationX(0f).alpha(1f).setDuration(200).start()
+                    return@post
+                }
                 val slideIn = {
                     listPanel.visibility = View.VISIBLE; listPanel.translationX = dp(60f); listPanel.alpha = 0f
                     listPanel.animate().translationX(0f).alpha(1f).setDuration(300).start()
@@ -641,38 +784,152 @@ class PlayerActivity : Activity(), PlayerUi {
                     banner.animate().alpha(0f).translationY(dp(30f)).setDuration(200).withEndAction { slideIn() }.start()
                 } else slideIn()
             }
+            // when the shows that have ended are next on: looked up after the panel is showing (it's a slower search)
+            if (which == Panel.HISTORY && past.any { !it.onNow }) {
+                val next = runCatching { Engine.nextAirings(past) }.getOrDefault(emptyMap())
+                main.post { if (panel == Panel.HISTORY && historyItems === past) { historyNext = next; renderList() } }
+            }
         }
     }
     private fun hideList() { listPanel.animate().alpha(0f).translationX(dp(60f)).setDuration(250).withEndAction { listPanel.visibility = View.GONE }.start() }
-    private fun moveSel(d: Int) { if (listItems.isEmpty()) return; listSel = (listSel + d).mod(listItems.size); renderList() }
+    private fun moveSel(d: Int) {
+        val n = if (panel == Panel.HISTORY) historyItems.size else listItems.size
+        if (n == 0) return
+        listSel = (listSel + d).mod(n); renderList()
+    }
 
-    private fun renderList() {
-        listRows.removeAllViews()
-        listItems.forEachIndexed { i, c ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(dpi(12f), dpi(9f), dpi(12f), dpi(9f))
-                background = when {
-                    i != listSel -> null
-                    look.candy -> GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.argb(235, 255, 110, 190), Color.argb(215, 185, 140, 255))).apply {
-                        cornerRadius = dp(20f); setStroke(dpi(2f), Color.WHITE, dp(7f), dp(5f)) }
-                    look.retro -> GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                        intArrayOf(Color.argb(150, 255, 43, 214), Color.argb(30, 255, 43, 214))).apply { cornerRadius = dp(12f); setStroke(dpi(1.5f), MAGENTA) }
-                    else -> GradientDrawable().apply { cornerRadius = dp(10f); setColor(look.selBg); setStroke(dpi(1f), look.accent) }
-                }
-            }
-            row.addView(if (look.candy) CandyText(this).apply { text = "${i + 1}"; textSize = 22f; minWidth = dpi(38f) }
-                        else if (look.retro) ChromeText(this).apply { text = "${i + 1}"; typeface = DISPLAY; textSize = 26f; minWidth = dpi(40f) }
-                        else TextView(this).apply { text = "${i + 1}"; typeface = MEDIUM; textSize = 20f; setTextColor(look.accentText); minWidth = dpi(34f) })
-            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(10f), 0, 0, 0) }
-            val onPink = look.candy && i == listSel
-            col.addView(TextView(this).apply { text = c.title; setTextColor(if (onPink) Color.WHITE else look.text); textSize = 18f
-                typeface = if (look.retro) Typeface.DEFAULT_BOLD else if (look.candy) BUBBLE else MEDIUM; maxLines = 1
-                if (onPink) setShadowLayer(4f, 0f, 1f, CANDY_RASPBERRY) })
-            col.addView(TextView(this).apply { text = "${T.hm(c.start)}–${T.hm(c.stop)}  ·  ${c.channel}"; setTextColor(if (onPink) Color.argb(235, 255, 255, 255) else look.muted); textSize = 13f; maxLines = 1 })
-            row.addView(col)
-            listRows.addView(row)
+    private fun setListHeading() {
+        val history = panel == Panel.HISTORY
+        listTitle.text = when {
+            look.candy -> if (history) "✨ Your history ✨" else "✨ Also on now ✨"
+            look.retro -> if (history) "HISTORY  ·  WATCHED LATELY" else "ALSO ON NOW  ·  SKIP ORDER"
+            else -> if (history) "History" else "Also on now"
         }
+        listHint.text = when {
+            history && look.retro -> "▲▼ choose   ·   OK go back to it   ·   ◀ close"
+            history -> "Watched lately   ·   ▲▼ choose   ·   OK go back to it   ·   ◀ close"
+            look.retro -> "▲▼ choose   ·   OK watch   ·   ◀ close"
+            else -> "In skip order   ·   ▲▼ choose   ·   OK watch   ·   ◀ close"
+        }
+        // the hint stays on one line, a touch smaller if it must
+        listHint.isSingleLine = true; listHint.ellipsize = android.text.TextUtils.TruncateAt.END
+        val w = dpi(PANEL_W) - listPanel.paddingLeft - listPanel.paddingRight
+        val full = Paint(listHint.paint).apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics) }
+            .measureText(listHint.text.toString())
+        listHint.textSize = if (full <= w) 12f else (12f * w / full).coerceAtLeast(10f)
+    }
+
+    /** "today 20:00", "tomorrow 06:30", "Tue 21:00". */
+    private fun whenText(at: Long): String {
+        val zone = java.time.ZoneId.systemDefault()
+        val day = java.time.Instant.ofEpochSecond(at).atZone(zone).toLocalDate()
+        val today = java.time.LocalDate.now(zone)
+        val name = when (day) {
+            today -> "today"; today.plusDays(1) -> "tomorrow"
+            else -> day.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.UK)
+        }
+        return "$name ${T.hm(at)}"
+    }
+
+    /** The background of a row in the side panel: highlighted when it's the chosen one. */
+    private fun rowBackground(selected: Boolean) = when {
+        !selected -> null
+        look.candy -> GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.argb(235, 255, 110, 190), Color.argb(215, 185, 140, 255))).apply {
+            cornerRadius = dp(20f); setStroke(dpi(2f), Color.WHITE, dp(7f), dp(5f)) }
+        look.retro -> GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.argb(150, 255, 43, 214), Color.argb(30, 255, 43, 214))).apply { cornerRadius = dp(12f); setStroke(dpi(1.5f), MAGENTA) }
+        else -> GradientDrawable().apply { cornerRadius = dp(10f); setColor(look.selBg); setStroke(dpi(1f), look.accent) }
+    }
+
+    /** The panel's rows: the skip-order list (numbered) or the history (when each was on, and whether it still is). */
+    private fun renderList() {
+        if (panel == Panel.HISTORY) {
+            if (historyItems.isEmpty()) {
+                listRows.removeAllViews()
+                listRows.addView(TextView(this).apply {
+                    text = "Nothing watched in the last two days yet."; textSize = 15f; setTextColor(look.muted); setPadding(dpi(12f), dpi(12f), dpi(12f), 0) })
+            } else fillRows(historyItems.size) { i -> historyRow(i) }
+        } else fillRows(listItems.size) { i ->
+            val c = listItems[i]
+            panelRow("${i + 1}", true, c.title, "${T.hm(c.start)}–${T.hm(c.stop)}  ·  ${c.channel}", look.muted, i == listSel)
+        }
+    }
+
+    private fun historyRow(i: Int): View {
+        val p = historyItems[i]
+        val channel = shortChannel(p.channel)
+        val status = when {
+            p.onNow && (p.guideKey.isEmpty() || p.guideKey.startsWith("ev:")) -> "▶ Still on  ·  $channel"
+            p.onNow -> "▶ On now, till ${T.hm(p.stop)}  ·  $channel"
+            else -> historyNext[p.title.lowercase()]?.let { (t, ch) -> "Ended  ·  next ${whenText(t)}  ·  ${shortChannel(ch)}" } ?: "Ended  ·  $channel"
+        }
+        return panelRow(T.hm(p.seenAt), false, p.title, status, if (p.onNow) look.accentText else look.muted, i == listSel)
+    }
+
+    /**
+     * Fills the panel with as many rows as fit below its heading, measured (so it's right in every look, whatever its
+     * fonts), and scrolls with the choice when there are more; a last line says how many more are above / below. When
+     * it scrolls, the space left over is shared out between the rows, so the list fills the panel to the bottom.
+     */
+    private fun fillRows(count: Int, row: (Int) -> View) {
+        listRows.removeAllViews()
+        if (count == 0) return
+        val inner = dpi(PANEL_W) - listPanel.paddingLeft - listPanel.paddingRight
+        fun height(v: View): Int {
+            v.measure(View.MeasureSpec.makeMeasureSpec(inner, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            return v.measuredHeight
+        }
+        val screen = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val space = screen - dpi(EDGE) * 2 - listPanel.paddingTop - listPanel.paddingBottom - height(listHead) - height(listHint)
+        val rowH = maxOf(1, height(row(listSel)))
+        val moreH = height(moreLine("▼ 9 more"))
+        var fits = (space / rowH).coerceAtLeast(1)
+        if (fits < count) fits = ((space - moreH) / rowH).coerceAtLeast(1)     // room for the "more" line too
+        fits = fits.coerceAtMost(count)
+        val spare = if (fits < count) ((space - moreH - fits * rowH) / fits / 2).coerceAtLeast(0) else 0
+        val first = (listSel - fits + 1).coerceIn(0, count - fits)
+        for (i in first until first + fits) listRows.addView(row(i).apply {
+            if (spare > 0) setPadding(paddingLeft, paddingTop + spare, paddingRight, paddingBottom + spare) })
+        val later = count - (first + fits)
+        if (first > 0 || later > 0) listRows.addView(moreLine(
+            listOfNotNull(if (first > 0) "▲ $first above" else null, if (later > 0) "▼ $later more" else null).joinToString("   ·   ")))
+    }
+
+    private fun moreLine(s: String) = TextView(this).apply { text = s; textSize = 12f; setTextColor(look.muted); setPadding(dpi(12f), dpi(4f), dpi(12f), 0) }
+
+    /**
+     * One row of the side panel: a short label on the left (a number, or when it was on), the title, and a detail line
+     * under it. Each stays on one line: it shrinks a little to fit, and only then ends in "…".
+     */
+    private fun panelRow(left: String, big: Boolean, title: String, detail: String, detailColor: Int, selected: Boolean): LinearLayout {
+        val onPink = look.candy && selected
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpi(12f), dpi(8f), dpi(12f), dpi(8f)); background = rowBackground(selected)
+        }
+        val label = when {
+            look.candy -> CandyText(this).apply { text = left; textSize = if (big) 22f else 15f; minWidth = dpi(if (big) 38f else 64f) }
+            look.retro -> ChromeText(this).apply { text = left; typeface = DISPLAY; textSize = if (big) 26f else 17f; minWidth = dpi(if (big) 40f else 66f) }
+            else -> TextView(this).apply { text = left; typeface = MEDIUM; textSize = if (big) 20f else 15f; setTextColor(look.accentText); minWidth = dpi(if (big) 34f else 60f) }
+        }
+        row.addView(label)
+        label.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val textW = dpi(PANEL_W) - listPanel.paddingLeft - listPanel.paddingRight - dpi(12f) * 2 - label.measuredWidth - dpi(10f)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(10f), 0, 0, 0) }
+        col.addView(oneLine(title, if (look.retro) Typeface.DEFAULT_BOLD else if (look.candy) BUBBLE else MEDIUM, 18f, 14f, textW).apply {
+            setTextColor(if (onPink) Color.WHITE else look.text); if (onPink) setShadowLayer(4f, 0f, 1f, CANDY_RASPBERRY) })
+        col.addView(oneLine(detail, Typeface.DEFAULT, 13f, 11f, textW).apply {
+            setTextColor(if (onPink) Color.argb(235, 255, 255, 255) else detailColor) })
+        row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        return row
+    }
+
+    /** A line of text sized to fit [width] px: as big as [maxSp], down to [minSp] if it must, and then cut short with "…". */
+    private fun oneLine(s: String, face: Typeface, maxSp: Float, minSp: Float, width: Int) = TextView(this).apply {
+        typeface = face; text = s; isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END
+        val p = Paint(paint).apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, maxSp, resources.displayMetrics) }
+        val full = p.measureText(s)
+        textSize = if (full <= width || full <= 0f) maxSp else (maxSp * width / full).coerceAtLeast(minSp)
     }
 
     // ---------- layout ----------
@@ -858,11 +1115,12 @@ class PlayerActivity : Activity(), PlayerUi {
                     cornerRadius = dp(18f); setStroke(dpi(1f), look.panelStroke) }
         }
         // heading with the time in the top right, as on the banner
-        val listHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        listHead.addView((if (candy) CandyText(this) else TextView(this)).apply {
-            if (candy) { text = "✨ Also on now ✨"; textSize = 20f }
-            else if (retro) { text = "ALSO ON NOW  ·  SKIP ORDER"; textSize = 13f; letterSpacing = 0.2f; setTextColor(CYAN); typeface = Typeface.DEFAULT_BOLD; setShadowLayer(10f, 0f, 0f, CYAN) }
-            else { text = "Also on now"; textSize = 19f; setTextColor(look.text); typeface = MEDIUM } }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        listHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        listTitle = (if (candy) CandyText(this) else TextView(this)).apply {
+            if (candy) textSize = 20f
+            else if (retro) { textSize = 13f; letterSpacing = 0.2f; setTextColor(CYAN); typeface = Typeface.DEFAULT_BOLD; setShadowLayer(10f, 0f, 0f, CYAN) }
+            else { textSize = 19f; setTextColor(look.text); typeface = MEDIUM } }
+        listHead.addView(listTitle, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         listClock = TextView(this).apply {
             if (retro) { typeface = Typeface.MONOSPACE; textSize = 18f; setTextColor(CYAN); setShadowLayer(12f, 0f, 0f, CYAN) }
             else if (candy) candyPill(this)
@@ -870,12 +1128,12 @@ class PlayerActivity : Activity(), PlayerUi {
             text = clockText() }
         listHead.addView(listClock)
         listPanel.addView(listHead)
-        listPanel.addView(TextView(this).apply {
-            text = if (retro) "▲▼ choose   ·   OK watch   ·   ◀ close" else "In skip order   ·   ▲▼ choose   ·   OK watch   ·   ◀ close"
-            textSize = 12f; setTextColor(look.muted); setPadding(0, dpi(4f), 0, dpi(10f)) })
+        listHint = TextView(this).apply { textSize = 12f; setTextColor(look.muted); setPadding(0, dpi(4f), 0, dpi(10f)) }
+        listPanel.addView(listHint)
+        setListHeading()
         listRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         listPanel.addView(listRows)
-        overlay.addView(listPanel, FrameLayout.LayoutParams(dpi(470f), MATCH_PARENT, Gravity.END).apply {
+        overlay.addView(listPanel, FrameLayout.LayoutParams(dpi(PANEL_W), MATCH_PARENT, Gravity.END).apply {
             topMargin = dpi(EDGE); bottomMargin = dpi(EDGE); marginEnd = dpi(EDGE) })
 
         // toast at the top

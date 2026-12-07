@@ -18,7 +18,7 @@ kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 sourceSets["main"].apply {
     // the engine is shared with the box; only its Android screens and service stay behind
     kotlin.srcDir("../app/src/main/java")
-    kotlin.exclude("**/PlayerActivity.kt", "**/SmartService.kt", "**/Look.kt", "**/Candy.kt")
+    kotlin.exclude("**/PlayerActivity.kt", "**/SmartService.kt", "**/Look.kt", "**/Candy.kt", "**/KeyWatcher.kt", "**/RemoteButtons.kt", "**/SantaHats.kt", "**/Festive.kt", "**/FestiveSound.kt")
 }
 
 // the tablet/phone page (shared with the box) goes in with the player page

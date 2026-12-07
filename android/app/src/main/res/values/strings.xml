@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="key_watcher_label">Smart Channel buttons</string>
+    <string name="key_watcher_description">Lets Smart Channel use remote buttons the box would otherwise keep (such as Guide), only while Smart Channel is on screen. It sees button presses only, nothing on screen or typed.</string>
+</resources>

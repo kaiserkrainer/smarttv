@@ -208,7 +208,7 @@ object Host {
                 val on = u.toggleSubtitles()
                 val avail = u.subtitles().optBoolean("available")
                 JSONObject().put("ok", true).put("subtitles", u.subtitles()).put("message",
-                    if (!on) "Subtitles off." else if (avail) "Subtitles on." else "Subtitles on. This channel isn't sending any right now; they'll show on channels that do.")
+                    if (!on) "Subtitles off." else if (avail) "Subtitles on." else "Subtitles on. None have come through on this channel yet; they'll show as soon as they do.")
             }
             "volume" -> { if (p.optBoolean("mute")) Engine.platform.toggleMute() else Engine.platform.setVolume(p.optInt("level"))
                           JSONObject().put("ok", true).put("message", "").put("volume", Engine.platform.volume() ?: JSONObject.NULL) }

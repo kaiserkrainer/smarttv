@@ -16,6 +16,7 @@ Windows, Mac, Linux and the Steam Deck (see below).
 | `android/remote` | **The phone app**: a tiny Android app that finds the box on the home Wi-Fi and shows its app full screen. |
 | `windows` | **The Windows remote** (`Smart Channel.exe`) for a Windows tablet or PC: finds the box on the home Wi-Fi by itself, remembers it, and opens the tablet app in its own window. Also the Windows installers, for it and for Smart Channel Player. |
 | `web/index.html` | **The tablet/phone app**: now playing, up next, skip order, highlights, volume, subtitles, your preferences and settings. Served by the box at `http://<box-ip>:8765/`. |
+| `remote-buttons` | **RemoteButtons**, a stand-alone drop-in for other Android TV apps: hears the remote buttons a box keeps for itself (through an accessibility service), with notes on how to find what a button sends. |
 | `*.py` | The first prototype, which ran on a PC and drove the box over adb/VLC. Kept for reference and testing; the box app replaces it. |
 | `config.example.json` | IPTV login template → copy to `config.json`. |
 | `profile.example.json` | Household taste profile template → copy to `profile.json`. |
@@ -108,7 +109,9 @@ for your sports; details for titles nobody else knows; schedules for Lithuanian 
 | CH+ / CH− (or ⏩ / ⏪) | next pick / back to the previous one |
 | ▲ / ▼ | show the banner, like OK (if it's already up, nothing changes) |
 | OK or Info | show the banner: up next and the reasons for this pick, then what CH+ and CH− would switch to; press again for the expanded view with the full details, three each of up next and CH+, and the buttons |
-| ▶, Yellow, ☰ (menu) or Guide | the skip-order list (▲▼ choose, OK watch, ◀ or Back close); the banner closes first, so the list never opens behind it. (Some boxes, the Formuler included, keep the Guide button for themselves.) |
+| ▶, Yellow or Guide | the skip-order list (▲▼ choose, OK watch, ◀ or Back close); the banner closes first, so the list never opens behind it |
+| ☰ (menu) | your history: the last shows watched (newest first, up to 15, over two days, leaving out moments spent flicking past). Ones still on say so (OK goes straight back); ones that have ended say when they're next on. It opens in the same panel as the skip-order list, so one replaces the other |
+| The three programmable buttons (Formuler IR remote) | subtitles on or off / the next look / Santa mode (see below). The box keeps these for itself, so the app hears them through an accessibility service, **Smart Channel buttons**, switched on once in the box's Accessibility settings; the Guide button comes through the same way |
 | In the expanded view | ▼ onto the buttons, ◀ ▶ along them (Like, Never again, Wrong show?, Stop), OK presses one, ▲ back off them, Back closes (no key hints here: the buttons do it all) |
 | Red | never show this again (while the banner is expanded: wrong show, see below) |
 | Green | like |
@@ -117,7 +120,9 @@ for your sports; details for titles nobody else knows; schedules for Lithuanian 
 
 The banner sits low, about 1 cm above the bottom of the screen, inside the bottom 40%, with wider gaps at the sides; the
 expanded view has the same small gap above and below, the artwork at the top, and trims long descriptions to fit. The
-list has that same small gap above, below and to the right, and a clock in its top corner. Remote buttons the app doesn't
+list has that same small gap above, below and to the right, and a clock in its top corner. The list and the history show
+as many rows as fit in the current look (measured, so the bigger Freakshake fonts get fewer), scroll with the choice
+past that with a "▼ 4 more" line, and shrink a long title a little to keep it on one line. Remote buttons the app doesn't
 use are noted in the log (`/api/log`), to help map unusual remotes. Holding a key only repeats in the list. The key hints on the banner follow the remote: CH+/CH− and the colour dots on remotes that have them, ⏩/⏪ and ☰
 otherwise. If there's nothing else worth switching to, Next stays on the current programme.
 
@@ -126,8 +131,21 @@ notes which soundtracks each channel has, and a foreign sports channel heard car
 marked down as "foreign commentary".
 
 **Subtitles** can also be switched with the **CC** button next to the volume in the app. The setting is remembered, but
-it only shows anything on channels that actually send subtitles or closed captions (many UK channels do; plenty of IPTV
-feeds don't). When it's on, subtitles appear as soon as you land on a channel that has them.
+it only shows anything on channels that actually send subtitles or closed captions. The player always looks for the
+closed captions North American channels carry inside the picture (IPTV streams almost never announce them), and reads
+DVB subtitles; teletext subtitles (some UK and European channels) it can't read. When it's on, subtitles appear as soon
+as you land on a channel that has them.
+
+**When a programme ends:** broadcasts often run a few minutes behind the guide, so a programme is left to run past its
+guide end before the next pick (3 minutes, 8 for films, 20 for live sport); if the best next pick starts within the next
+few minutes, it waits for that, so it's seen from the start. "Up next" shows when that switch will be.
+
+**Santa mode** (the third programmable button, or Santa in the tablet app's remote): switches to the Freakshake look, puts
+cartoon Santa hats on faces (Android's own face finder; a hat appears once a face is confirmed, follows it, tilts with the
+head, and goes at a change of shot), and lets snow fall and settle into drifts along the bottom. Now and then something
+pops up: Santa's sleigh with bells, a peeking reindeer / Santa / snowman, angels with a fanfare, a gingerbread man,
+presents, a forest of Christmas trees, golden bells ringing, a frame of fairy lights, holly drifting down. Everything is
+drawn and the sounds are made in code; nothing is downloaded.
 
 ## On a computer: Smart Channel Player
 
