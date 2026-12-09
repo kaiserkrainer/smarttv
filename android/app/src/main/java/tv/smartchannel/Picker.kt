@@ -130,13 +130,14 @@ object Picker {
     /**
      * Everything worth playing at [at] (default now), best first. With [boundary], [at] is when the programme on now ends,
      * and "just starting" means starting as it ends (within 2 minutes before, 5 after), so the pick lines up with it.
+     * With [window], it's programmes starting in that time instead (for "Coming up"), each judged at its own start.
      */
     fun candidates(db: Db, excludeTitles: Set<String> = emptySet(), excludeKeys: Set<String> = emptySet(),
-                   rng: Random = Random.Default, at: Long? = null, boundary: Boolean = false): List<Candidate> {
+                   rng: Random = Random.Default, at: Long? = null, boundary: Boolean = false, window: LongRange? = null): List<Candidate> {
         val prof = Files.profile()
         val realNow = T.now()
         val now = at ?: realNow
-        val future = at != null && at > realNow + 300
+        val future = (at != null && at > realNow + 300) || window != null
         val kidsOnly = Profiles.isKids()               // a kids profile: children's programmes only, at any hour
         val kidsOk = kidsOnly || kidsTime(prof, now)
         val xmas = inSeason(prof, "christmas", now)
@@ -222,7 +223,8 @@ object Picker {
             if (favs.any { contains(tk, it) || contains(otk, it) }) { score += 6; why += "a favourite" }
             val isKidsShow = kids.any { contains(tk, it) || contains(otk, it) }
             val isKids = isKidsShow || KIDS_CHANNEL.hit("$name $category") || "kids" in tiGenres
-            if (isKidsShow && kidsOk) { score += 4; why += "kids' favourite" } else if (isKids && !kidsOk) score -= 6
+            val kidsHere = if (window != null && start != null) kidsOnly || kidsTime(prof, start) else kidsOk
+            if (isKidsShow && kidsHere) { score += 4; why += "kids' favourite" } else if (isKids && !kidsHere) score -= 6
             if (tk in liked) { score += 5; why += "you liked it" }
             if (tk in watched) { score += 3; why += "you watched it before" }
             rejected[tk]?.let { score -= minOf(8, 4 * it); why += "skipped ${it}x this week" }
@@ -241,14 +243,14 @@ object Picker {
                 val q = ti?.quality ?: 0
                 if (q >= movieMinQ) { score += 4; why += "well-regarded film ($q/5)" } else if (!(xmas && isXmas)) score -= 2
             }
-            if (start != null && stop != null && stop > start) {
+            if (start != null && stop != null && stop > start && window == null) {
                 val minsIn = (now - start) / 60.0
                 val frac = ((now - start).toDouble() / (stop - start)).coerceIn(0.0, 1.0)
                 if (minsIn in -5.0..(if (boundary) 2.0 else 10.0)) { score += 2; why += "just starting" }
                 else if (isMovie && frac > 0.2) score -= 5
                 else if (frac > 0.5 && team.isEmpty()) score -= 2
             }
-            Learner.score(learned, tk, name, now).let { v ->
+            Learner.score(learned, tk, name, if (window != null && start != null) start else now).let { v ->
                 if (v.points != 0.0) { score += v.points; v.why?.let { why += it } }
             }
             if (source.isNotEmpty() && source != "provider") why += "guide from $source"
@@ -270,10 +272,12 @@ object Picker {
         r.rawQuery("""SELECT p.guide_key, p.start, p.stop, p.title, p.descr, p.genre, p.orig_title, p.source,
                              c.stream_id, c.name, c.category, c.bucket
                       FROM programmes p JOIN channels c ON c.guide_key = p.guide_key
-                      WHERE c.bucket IN ('main','foreign_sport') AND p.start <= ? AND p.stop > ? ORDER BY c.quality""",
-            arrayOf((now + 300).toString(), (now + minLeft).toString())).use { c ->
+                      WHERE c.bucket IN ('main','foreign_sport') AND """ +
+                      (if (window == null) "p.start <= ? AND p.stop > ?" else "p.start >= ? AND p.start <= ? AND p.stop - p.start >= 600") + " ORDER BY c.quality",
+            if (window == null) arrayOf((now + 300).toString(), (now + minLeft).toString()) else arrayOf(window.first.toString(), window.last.toString())).use { c ->
             while (c.moveToNext()) {
-                val gk = c.getString(0)
+                // one row per channel's programme (several copies of a channel share its guide); coming up, a channel has several
+                val gk = c.getString(0) + if (window != null) " #" + c.getLong(1) else ""
                 if (gk !in best) best[gk] = arrayOf(c.getLong(1), c.getLong(2), c.getString(3) ?: "", c.getString(4) ?: "", c.getString(5) ?: "",
                     c.getString(6) ?: "", c.getString(7) ?: "", c.getLong(8), c.getString(9) ?: "", c.getString(10) ?: "", c.getString(11) ?: "")
             }
@@ -282,7 +286,7 @@ object Picker {
             val st = v[0] as Long; val sp = v[1] as Long
             val res = scoreItem(v[2] as String, v[3] as String, v[4] as String, v[5] as String, v[9] as String, v[8] as String,
                 v[10] as String, v[6] as String, st, sp, streamId = v[7] as Long) ?: continue
-            add(res, v[2] as String, v[4] as String, v[3] as String, v[8] as String, v[7] as Long, gk, st, sp)
+            add(res, v[2] as String, v[4] as String, v[3] as String, v[8] as String, v[7] as Long, gk.substringBefore(" #"), st, sp)
         }
 
         // 2. match/PPV/event slots naming one of your sports or teams

@@ -149,7 +149,7 @@ object Engine {
     // switch can finish after it, and its schedule (for the old programme) mustn't be shown for the new one
     @Volatile private var schedFor = ""
     @Volatile private var schedAt = 0L
-    private fun schedKey() = "${Profiles.activeId()}:${db.meta("current")}:${db.meta("current_stop")}"
+    private fun schedKey() = "${Profiles.activeId()}:${db.meta("current")}:${db.meta("current_stop")}:${db.meta("booked")?.hashCode()}"
 
     fun schedule(n: Int = 3): List<Slot> {
         val key = schedKey()
@@ -168,8 +168,14 @@ object Engine {
             stop = db.meta("current_stop")?.toLongOrNull() ?: now
             ends = runCatching { Ends.valueOf(db.meta("current_ends") ?: "") }.getOrDefault(Ends.SHOW)
         }
+        // booked shows (locked in as up next, or booked ahead from "Coming up") come in at their time, whatever is on then
+        val booked = bookings().toMutableList()
+        booked.forEach { b -> titles.add(b.c.titleKey); if (b.c.origKey.isNotEmpty()) titles.add(b.c.origKey) }
         repeat(n) {
-            val s = nextSlot(stop, ends, now, titles, keys, r) ?: return@repeat
+            val normal = nextSlot(stop, ends, now, titles, keys, r)
+            val b = booked.firstOrNull()
+            val s = if (b != null && (normal == null || b.at <= normal.at + 60)) Slot(maxOf(b.at, now), b.c).also { booked.removeAt(0) }
+                else normal ?: return@repeat
             if (s.at > now + 86400) return@repeat
             out += s
             val c = s.c
@@ -200,6 +206,115 @@ object Engine {
     }
 
     fun findPick(key: String): Candidate? = picks(40).firstOrNull { it.guideKey == key }
+
+    // ---------- booking: a show chosen ahead plays at its time ----------
+
+    /** A booked show, and when it comes on: locked in as "up next" (when what's on ends) or booked ahead (at its start). */
+    data class Booking(val c: Candidate, val at: Long, val profile: String = Profiles.MAIN) {
+        fun json(): JSONObject = JSONObject().put("profile", profile).put("title", c.title).put("tk", c.titleKey).put("otk", c.origKey)
+            .put("genre", c.genre).put("descr", c.descr.take(600)).put("channel", c.channel).put("stream", c.streamId).put("key", c.guideKey)
+            .put("start", c.start).put("stop", c.stop).put("region", c.region).put("team", c.team).put("score", c.score)
+            .put("why", JSONArray(c.why)).put("at", at)
+        fun same(o: Candidate) = o.guideKey == c.guideKey && o.start == c.start
+    }
+
+    /** Everything booked, for everyone, that hasn't been and gone (kept in the meta table as a JSON list). */
+    private fun allBookings(): List<Booking> {
+        val raw = db.meta("booked") ?: return emptyList()
+        val a = runCatching { JSONArray(raw) }.getOrNull() ?: runCatching { JSONArray().put(JSONObject(raw)) }.getOrNull() ?: return emptyList()
+        val now = T.now()
+        return (0 until a.length()).mapNotNull { i -> runCatching {
+            val o = a.getJSONObject(i)
+            Booking(Candidate(o.optDouble("score", 0.0), o.optJSONArray("why")?.strings() ?: emptyList(), o.getString("title"), o.getString("tk"),
+                o.optString("genre"), o.optString("descr"), o.getString("channel"), o.getLong("stream"), o.getString("key"),
+                o.getLong("start"), o.getLong("stop"), o.optString("region"), o.optString("team"), o.optString("otk")),
+                o.optLong("at", o.getLong("start")), o.optString("profile", Profiles.MAIN))
+        }.getOrNull() }.filter { it.c.stop > now + 60 }
+    }
+
+    private fun saveBookings(list: List<Booking>) {
+        db.setMeta("booked", if (list.isEmpty()) null else JSONArray(list.sortedBy { it.at }.map { it.json() }).toString())
+        sched = emptyList(); requestRank()
+    }
+
+    /** What's booked for whoever is watching, soonest first. */
+    fun bookings(): List<Booking> { val p = Profiles.activeId(); return allBookings().filter { it.profile == p }.sortedBy { it.at } }
+
+    /** The next booked show for whoever is watching. */
+    fun booking(): Booking? = bookings().firstOrNull()
+
+    /**
+     * Book [c] to come on at [at]. Several can be booked (a locked-in "up next" and others later on); a booking within
+     * five minutes of another replaces it, since both can't be watched.
+     */
+    @Synchronized fun book(c: Candidate, at: Long): JSONObject {
+        val why = c.why.filter { it != "you chose it" } + "you chose it"
+        val b = Booking(c.copy(why = why), at, Profiles.activeId())
+        val all = allBookings()
+        val clash = all.filter { it.profile == b.profile && (it.same(c) || kotlin.math.abs(it.at - at) < 300) }
+        saveBookings((all - clash.toSet()) + b)
+        note("booked ${c.title} on ${c.channel} for ${T.hm(at)}")
+        val instead = clash.filter { !it.same(c) }.joinToString(", ") { it.c.title }
+        return msg(true, "Booked: ${c.title} at ${T.hm(at)}." + if (instead.isNotEmpty()) " (Instead of $instead.)" else "")
+    }
+
+    /** Un-book [c]. */
+    @Synchronized fun cancelBooking(c: Candidate): JSONObject {
+        val all = allBookings()
+        val gone = all.filter { it.profile == Profiles.activeId() && it.same(c) }
+        saveBookings(all - gone.toSet())
+        return msg(true, if (gone.isNotEmpty()) "${c.title} is no longer booked." else "${c.title} wasn't booked.")
+    }
+
+    /** A booked show has come on (or been chosen by hand): its booking is done. */
+    private fun bookingDone(c: Candidate) {
+        val all = allBookings()
+        if (all.any { it.same(c) }) saveBookings(all.filter { !it.same(c) })
+    }
+
+    /** When [c] would come on as the next pick: as what's on now ends (or at its own start, if that's later). */
+    private fun nextAt(c: Candidate, now: Long): Long {
+        if (current() == null) return maxOf(c.start, now)
+        val stop = db.meta("current_stop")?.toLongOrNull() ?: now
+        val ends = runCatching { Ends.valueOf(db.meta("current_ends") ?: "") }.getOrDefault(Ends.SHOW)
+        return maxOf(c.start, stop - earlyCut(ends), now)
+    }
+
+    /** Lock in [c] as "up next": it plays when what's on now ends (replacing whatever was locked in or booked for then). */
+    @Synchronized fun lockNext(c: Candidate): JSONObject {
+        val at = nextAt(c, T.now())
+        book(c, at)
+        return msg(true, "Locked in: ${c.title} is up next, at ${T.hm(at)}.")
+    }
+
+    /** Whether [c] is booked (for whoever is watching). */
+    fun isBooked(c: Candidate) = bookings().any { it.same(c) }
+
+    /**
+     * The choices for "up next", for browsing on the TV: the planned one first, then the best of what starts as this
+     * ends (and what will be on then), each with when it would come on.
+     */
+    fun upNextOptions(n: Int = 10): List<Slot> {
+        val first = schedule(1).firstOrNull()
+        val now = T.now()
+        val stop = if (current() != null) db.meta("current_stop")?.toLongOrNull() ?: now else now
+        val (titles, keys) = exclusions()
+        bookings().forEach { b -> titles += b.c.titleKey }        // shows booked for later aren't offered as next as well
+        val out = mutableListOf<Slot>(); first?.let { out += it }
+        for (c in Picker.candidates(db, titles, keys, rng(), maxOf(stop, now), boundary = true)) {
+            if (out.size >= n) break
+            if (out.any { it.c.guideKey == c.guideKey || Picker.sameShow(it.c.titleKey, c.titleKey) }) continue
+            out += Slot(nextAt(c, now), c)
+        }
+        return out
+    }
+
+    /** "Coming up" on the TV: the [n] best programmes starting in the next three hours, in time order. */
+    fun upcoming(n: Int = 7): List<Candidate> {
+        val now = T.now()
+        val (titles, keys) = exclusions()
+        return Picker.candidates(db, titles, keys, rng(), now, window = (now + 60)..(now + 3 * 3600)).take(n).sortedBy { it.start }
+    }
 
     /** Remembers which soundtrack languages a channel carries, so foreign sports feeds that also have English
      *  commentary stop being marked down as "foreign commentary". */
@@ -262,6 +377,7 @@ object Engine {
         val e = ends(c)
         db.setMeta("current_ends", e.name); db.setMeta("current_grace", overrun(e).toString())
         sched = emptyList()                 // "Up next" is worked out afresh for this show, not left over from the last one
+        bookingDone(c)                      // if it was booked, it's on now: that booking is done
         switchAskedAt = SystemClock.elapsedRealtime()
         requestRank()
         val u = ui
@@ -492,11 +608,15 @@ object Engine {
         if (u == null || !u.isPlaying()) return
         val stopAt = db.meta("current_stop")?.toLongOrNull() ?: return
         val now = T.now()
-        if (now < stopAt - 180) return            // nothing switches more than a couple of minutes before the listed end
+        val b = booking()
+        // nothing switches more than a couple of minutes before the listed end, unless a booked show is due
+        if (now < stopAt - 180 && (b == null || now < b.at)) return
         val slot = schedule(1).firstOrNull()
         val due = slot?.at ?: (stopAt + (db.meta("current_grace")?.toLongOrNull() ?: 3 * 60L))
         if (now < due) return
-        val next = slot?.c?.takeIf { stillOn(it, now) }
+        // a booked show was chosen by hand: it only has to still be on; a planned pick mustn't have been skipped since
+        val chosen = slot != null && isBooked(slot.c)
+        val next = slot?.c?.takeIf { if (chosen) it.stop > now + 60 else stillOn(it, now) }
         close("watched"); say("${cur.title} ended.")
         if (next == null) { start(); return }
         // the scheduled pick first, then the best of the rest in case its stream won't start
@@ -534,8 +654,10 @@ object Engine {
                 .put("is_new", ShowInfo.isNewEpisode(ShowInfo.get(cur.titleKey), st ?: 0)))
         } else out.put("playing", JSONObject.NULL)
         val now = T.now()
+        val bk = bookings()
         out.put("schedule", JSONArray(schedule(3).map { s ->
             JSONObject().put("title", s.c.title).put("channel", s.c.channel).put("why", JSONArray(s.c.why)).put("at", T.hm(s.at))
+                .put("booked", bk.any { it.same(s.c) })
                 .put("local_range", "${T.hm(s.c.start)}-${T.hm(s.c.stop)}").put("joins_late", s.at - s.c.start > 600)
                 .put("poster", art(s.c.title, s.c.channel, minutes = (s.c.stop - s.c.start) / 60)?.optString("poster_small") ?: "")
         }))

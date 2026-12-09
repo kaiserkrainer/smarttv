@@ -109,24 +109,25 @@ web research is switched off: it rarely found anything and was most of the API b
 |---|---|
 | CH+ / CH− (or ⏩ / ⏪) | next pick / back to the previous one |
 | ▲ / ▼ | show the banner, like OK (if it's already up, nothing changes) |
-| OK or Info | show the banner: up next and the reasons for this pick, then what CH+ and CH− would switch to; press again for the expanded view with the full details, three each of up next and CH+, and the buttons |
+| OK | show the banner: up next and the reasons for this pick, then what CH+ and CH− would switch to; press again for the expanded view (below) |
+| Info | **Coming up**, from the left: the 7 best programmes starting in the next three hours, in time order. OK books one: at its start time the TV switches to it, whatever is on then ("✓ Booked"); OK again un-books it. ▶, Info or Back closes it. Several can be booked; one within five minutes of another replaces it |
 | ▶, Yellow or Guide | the skip-order list (▲▼ choose, OK watch, ◀ or Back close); the banner closes first, so the list never opens behind it |
 | ☰ (menu) | your history: the last shows watched (newest first, up to 15, over two days, leaving out moments spent flicking past). Ones still on say so (OK goes straight back); ones that have ended say when they're next on. It opens in the same panel as the skip-order list, so one replaces the other |
 | ★ Favourite (Formuler IR remote) | who's watching: the profiles (▲▼ choose, OK switch); see Profiles below |
 | The three programmable buttons (Formuler IR remote) | subtitles on or off / the next look / Santa mode (see below). The box keeps these for itself, so the app hears them through an accessibility service, **Smart Channel buttons**, switched on once in the box's Accessibility settings; the Guide button comes through the same way |
-| In the expanded view | ▼ onto the buttons, ◀ ▶ along them (Like, Never again, Wrong show?, Stop), OK presses one, ▲ back off them, Back closes (no key hints here: the buttons do it all) |
+| In the expanded view | **On now** above **Up next**, each in full: artwork, title, channel and times, reasons and description. ▲ ▼ choose one of them (or the buttons below: Like, Never again, Wrong show?, Stop); the chosen one is highlighted with ◀ ▶ arrows beside it. ◀ ▶ browse what else is on now, or the other choices for next, without changing anything; OK watches the one shown under On now, or locks in the one shown under Up next ("✓ Locked in": it plays when this ends). Moving off a half while browsing puts it back. A line at the bottom says what the keys do. Back closes |
 | Red | never show this again (while the banner is expanded: wrong show, see below) |
 | Green | like |
 | Blue | stop and go back to the IPTV app |
 | Subtitles / CC (if the remote has one) | subtitles on or off |
 
 The banner sits low, about 1 cm above the bottom of the screen, inside the bottom 40%, with wider gaps at the sides; the
-expanded view has the same small gap above and below, the artwork at the top, and trims long descriptions to fit. The
-list has that same small gap above, below and to the right, and a clock in its top corner. The list and the history show
+expanded view has the same small gap above and below, and trims long descriptions to fit (up next's first). The list has
+that same small gap above, below and to the right (Coming up: to the left), and a clock in its top corner. The list and the history show
 as many rows as fit in the current look (measured, so the bigger Freakshake fonts get fewer), scroll with the choice
 past that with a "▼ 4 more" line, and shrink a long title a little to keep it on one line. Remote buttons the app doesn't
 use are noted in the log (`/api/log`), to help map unusual remotes. Holding a key only repeats in the list. The key hints on the banner follow the remote: CH+/CH− and the colour dots on remotes that have them, ⏩/⏪ and ☰
-otherwise. If there's nothing else worth switching to, Next stays on the current programme.
+otherwise; if they'd be too wide for one line they're drawn a little smaller. The tablet app's Up next marks booked shows. If there's nothing else worth switching to, Next stays on the current programme.
 
 **Soundtracks:** where a channel carries more than one, the player picks English (Lithuanian on Lithuanian channels). It
 notes which soundtracks each channel has, and a foreign sports channel heard carrying English commentary is no longer

@@ -771,7 +771,7 @@ function renderSchedule() {
   const sc = state.schedule || [];
   $("schedule").innerHTML = sc.length ? sc.map(x => `
     <div class="tile">${thumb(x.poster, x.title)}
-      <div style="min-width:0"><div class="at">${esc(x.at)}</div><div class="t">${esc(x.title)}</div><div class="c">${esc(x.channel)}</div></div>
+      <div style="min-width:0"><div class="at">${esc(x.at)}</div><div class="t">${esc(x.title)}${x.booked ? '<span class="tag">BOOKED</span>' : ""}</div><div class="c">${esc(x.channel)}</div></div>
     </div>`).join("") : '<div class="empty">Nothing planned yet.</div>';
 }
 function renderHighlights() {
