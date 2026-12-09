@@ -57,6 +57,22 @@
   .icon-btn { width: 40px; height: 40px; border-radius: 12px; border: 1px solid rgba(41, 240, 255, .4); background: rgba(41, 240, 255, .07);
     color: var(--cyan); display: grid; place-items: center; cursor: pointer; flex: none; }
   .icon-btn svg { width: 20px; height: 20px; }
+  /* who's watching: the profile button in the header, and its list */
+  .icon-btn.who { width: auto; max-width: 170px; padding: 0 12px; gap: 7px; font: 700 14px/1 "Segoe UI", Roboto, sans-serif; display: inline-flex; align-items: center; }
+  .icon-btn.who[hidden] { display: none; }
+  .icon-btn.who svg { width: 18px; height: 18px; flex: none; }
+  .icon-btn.who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 14px 0; }
+  .who-list button { border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 12px; padding: 14px 10px; cursor: pointer; text-align: left; }
+  .who-list button b { display: block; font-size: 17px; }
+  .who-list button small { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .who-list button.on { border-color: var(--magenta); background: rgba(255, 43, 214, .12); }
+  .plist { display: grid; gap: 6px; margin-bottom: 8px; }
+  .plist .p { display: flex; gap: 8px; align-items: center; }
+  .plist .p input { flex: 1; min-width: 0; }
+  .plist .p .kid { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 7px 11px; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .plist .p .kid.on { color: var(--green); border-color: rgba(57, 255, 158, .6); }
+  .plist .p .rm { border: 0; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; padding: 0 4px; }
   .icon-btn:active { background: rgba(41, 240, 255, .2); }
 
   /* ---------- layout: two columns on a tablet, one on a phone ---------- */
@@ -195,6 +211,7 @@
     .app { padding: 0 10px 12px; }
     .logo .s { font-size: 24px; } .logo .c { font-size: 17px; letter-spacing: 1px; }
     .clock { font-size: 15px; } .icon-btn { width: 36px; height: 36px; }
+    .icon-btn.who { max-width: 112px; padding: 0 9px; font-size: 13px; }
     .poster { width: 74px; height: 108px; }
     .now-title { font-size: 21px; }
     .controls { gap: 6px; } .big { font-size: 11.5px; padding: 10px 2px 8px; } .big svg { width: 20px; height: 20px; }
@@ -273,6 +290,7 @@
   .calm .clock { color: var(--muted); text-shadow: none; font: 500 17px/1 "Segoe UI", Roboto, system-ui, sans-serif; letter-spacing: .5px; font-variant-numeric: tabular-nums; }
   .calm .icon-btn { border-color: var(--line); background: var(--surface); color: var(--text); }
   .calm .icon-btn:active { background: var(--accent-soft); }
+  .calm .who-list button.on { border-color: var(--accent); background: var(--accent-soft); }
   .calm .card { background: var(--surface); border-color: var(--line); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: var(--shadow); }
   .calm .card::before { display: none; }
   .calm .label { color: var(--muted); text-shadow: none; font-weight: 700; letter-spacing: 1.4px; }
@@ -418,6 +436,9 @@
   html[data-theme="freakshake"] .vhs::before { content: "🍦 "; } html[data-theme="freakshake"] .vhs::after { content: "… 🍦"; }
   html[data-theme="freakshake"] .padd input, html[data-theme="freakshake"] .field input, html[data-theme="freakshake"] .field select { border: 2px solid #fff; border-radius: 14px; }
   html[data-theme="freakshake"] .seg button { border-radius: 999px; }
+  html[data-theme="freakshake"] .icon-btn.who { border-radius: 999px; }
+  html[data-theme="freakshake"] .who-list button { border-radius: 22px; background: rgba(255, 255, 255, .6); }
+  html[data-theme="freakshake"] .who-list button.on { border: 2px dashed #ff3fa4; }
   html[data-theme="freakshake"] .seg button.on { border: 2px dashed #ff3fa4; background: rgba(255, 255, 255, .7); }
   html[data-theme="freakshake"] ::-webkit-scrollbar-thumb { background: #ff9fd6; border-radius: 99px; }
   @media (max-width: 560px) { .brand .word { font-size: 17px; } .brand .mark { width: 26px; height: 26px; } }
@@ -480,6 +501,7 @@
   </div>
   <span class="dot" id="dot" title="Connection to the TV box"></span>
   <div class="spacer"></div>
+  <button class="icon-btn who" id="whoBtn" title="Who's watching" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></svg><span id="whoName"></span></button>
   <span class="clock" id="clock"></span>
   <button class="icon-btn" id="refreshBtn" title="Refresh the TV guide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/></svg></button>
   <button class="icon-btn" id="settingsBtn" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 01-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 010-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 014 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 010 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
@@ -503,7 +525,7 @@
       <div class="strip" id="schedule"></div>
     </section>
     <section class="card" id="prefsCard">
-      <div class="label">Your preferences <span class="hint">picks update straight away</span></div>
+      <div class="label"><span class="prefsWho">Your preferences</span> <span class="hint">picks update straight away</span></div>
       <div class="prefs"></div>
     </section>
     <details class="card" id="hlCard">
@@ -577,6 +599,12 @@
 <div class="modal" id="modal"><div class="card"><h2 class="chrome" id="modalTitle"></h2><p id="modalText"></p>
   <div class="row"><button class="big" id="modalNo">Cancel</button><button class="big primary" id="modalYes">Yes</button></div></div></div>
 
+<div class="modal" id="whoSheet"><div class="card">
+  <h2 class="chrome">Who's watching?</h2>
+  <div class="who-list" id="whoList"></div>
+  <div class="row"><button class="big" id="whoManage">Manage profiles</button><button class="big primary" id="whoClose">Close</button></div>
+</div></div>
+
 <div class="modal" id="settings"><div class="card">
   <h2 class="chrome">Settings</h2>
   <div class="field"><label>Look</label>
@@ -588,7 +616,11 @@
     </div>
     <div class="help">Changes the TV, this app, the phone app and the PC app.</div></div>
   <div class="empty" style="padding:0">Keys are stored on the TV box only. Leave a box empty to keep what's saved.</div>
-  <div class="field prefs-in-settings"><label>Your preferences</label><div class="prefs"></div></div>
+  <div class="field"><label>Profiles · who's watching</label>
+    <div class="plist" id="plist"></div>
+    <div class="padd"><input id="profName" placeholder="New profile, e.g. Mum" maxlength="24" enterkeyhint="done"><button id="profAdd">Add</button><button id="profAddKids">Add kids</button></div>
+    <div class="help">Each profile has its own picks, likes, bans and history. A kids profile only ever gets children's programmes. On the TV, the ★ button switches.</div></div>
+  <div class="field prefs-in-settings"><label class="prefsWho">Your preferences</label><div class="prefs"></div></div>
   <div class="field"><label>This channel</label>
     <div class="row2"><button class="big" id="wrongBtn" style="flex:1;flex-direction:row;justify-content:center;padding:11px">Wrong show on the TV?</button></div>
     <div class="help" id="wrongHelp">If the TV shows something other than what the app says, the provider's guide for that channel is wrong. Tap this to note it in the wrong-show log below.</div>
@@ -658,7 +690,7 @@ function ask(title, text, yes = "Yes") {
 }
 async function post(action, body = {}, label = "Switching") {
   if (busy) return;
-  const slow = ["play", "next", "back", "never", "stop", "wrong"].includes(action);
+  const slow = ["play", "next", "back", "never", "stop", "wrong", "profile_switch"].includes(action);
   busy = slow; if (slow) { $("busyText").textContent = label; $("busy").classList.add("show"); }
   try {
     const r = await fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json", "X-Smart-Channel": "1" }, body: JSON.stringify(body) });
@@ -770,7 +802,7 @@ async function load() {
     if (keys.picks !== load.prev.picks) renderPicks();
     if (keys.hl !== load.prev.hl) renderHighlights();
     if (keys.sc !== load.prev.sc) renderSchedule();
-    updateVolume(); updateSubs();
+    updateVolume(); updateSubs(); renderWho();
     load.prev = keys;
     if (state.message) toast(state.message);
   } catch (e) { $("dot").classList.remove("on"); }
@@ -899,6 +931,58 @@ $("ccBtn").onclick = async () => {
   } catch (e) { toast("Couldn't reach the TV box."); }
 };
 
+// ---- profiles: who's watching (each has its own picks, likes, bans and history) ----
+let whoSeen = null;
+function renderWho() {
+  const pr = state && state.profiles; if (!pr || !pr.active) return;
+  const many = (pr.list || []).length > 1;
+  $("whoBtn").hidden = !many && pr.active.id === "main";
+  $("whoName").textContent = pr.active.name;
+  $("whoBtn").title = "Who's watching: " + pr.active.name;
+  if (whoSeen !== null && whoSeen !== pr.active.id) loadPrefs();      // someone else's preferences now
+  whoSeen = pr.active.id;
+  const kind = p => p.kids ? "Kids' programmes only" : p.id === "main" ? "The household's picks" : "Their own picks";
+  $("whoList").innerHTML = (pr.list || []).map(p => `<button data-id="${esc(p.id)}" class="${p.id === pr.active.id ? "on" : ""}">
+      <b>${esc(p.name)}</b><small>${p.id === pr.active.id ? "Watching now" : esc(kind(p))}</small></button>`).join("");
+  $("whoList").querySelectorAll("button").forEach(b => b.onclick = () => {
+    $("whoSheet").classList.remove("show");
+    if (b.dataset.id !== pr.active.id) post("profile_switch", { id: b.dataset.id }, "Switching");
+  });
+  // Settings: the list to rename, make kids / not, or remove
+  const key = JSON.stringify(pr.list);
+  if (key === renderWho.prev) return;
+  renderWho.prev = key;
+  $("plist").innerHTML = (pr.list || []).map(p => `<div class="p" data-id="${esc(p.id)}">
+      <input value="${esc(p.name)}" maxlength="24" aria-label="Profile name" enterkeyhint="done">
+      ${p.id === "main" ? "" : `<button class="kid ${p.kids ? "on" : ""}">${p.kids ? "Kids only ✓" : "Kids only"}</button><button class="rm" aria-label="Remove ${esc(p.name)}">✕</button>`}
+    </div>`).join("");
+  $("plist").querySelectorAll(".p").forEach(row => {
+    const id = row.dataset.id, p = pr.list.find(x => x.id === id), inp = row.querySelector("input");
+    const rename = () => { const v = inp.value.trim(); if (v && v !== p.name) profileChange({ op: "rename", id, name: v }); };
+    inp.addEventListener("change", rename);
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") inp.blur(); });
+    const k = row.querySelector(".kid"); if (k) k.onclick = () => profileChange({ op: "kids", id, kids: !p.kids });
+    const rm = row.querySelector(".rm"); if (rm) rm.onclick = async () => {
+      if (await ask("Remove " + p.name + "?", "Their picks, likes, bans and history go too.", "Remove")) profileChange({ op: "remove", id });
+    };
+  });
+}
+async function profileChange(body) {
+  try {
+    const r = await (await fetch("/api/profiles", { method: "POST", headers: { "Content-Type": "application/json", "X-Smart-Channel": "1" },
+      body: JSON.stringify(body) })).json();
+    if (r.message) toast(r.message);
+    if (r.ok) $("profName").value = "";
+  } catch (e) { toast("Couldn't reach the TV box."); }
+  renderWho.prev = null; load(); loadPrefs();
+}
+$("whoBtn").onclick = () => $("whoSheet").classList.add("show");
+$("whoClose").onclick = () => $("whoSheet").classList.remove("show");
+$("whoManage").onclick = () => { $("whoSheet").classList.remove("show"); $("settingsBtn").click(); };
+$("profAdd").onclick = () => { const v = $("profName").value.trim(); if (v) profileChange({ op: "add", name: v, kids: false }); else $("profName").focus(); };
+$("profAddKids").onclick = () => { const v = $("profName").value.trim(); if (v) profileChange({ op: "add", name: v, kids: true }); else $("profName").focus(); };
+$("profName").addEventListener("keydown", e => { if (e.key === "Enter") $("profAdd").click(); });
+
 // ---- preferences (a panel on the tablet, inside Settings on a phone) ----
 const PREF_FIELDS = [
   ["priority_titles", "Top priority", "e.g. The Block"],
@@ -928,6 +1012,8 @@ function learnedHtml() {
 }
 function renderPrefs() {
   if (!prefs) return;
+  const who = prefs.profile && prefs.profile.id !== "main" ? "Preferences · " + prefs.profile.name : "Your preferences";
+  document.querySelectorAll(".prefsWho").forEach(e => e.textContent = who);
   const html = PREF_FIELDS.map(([f, label, ph]) => `
     <div class="pref" data-field="${f}">
       <div class="pl">${esc(label)}</div>

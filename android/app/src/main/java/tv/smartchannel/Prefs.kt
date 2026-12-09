@@ -3,7 +3,7 @@ package tv.smartchannel
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** The household's preferences as the tablet/phone app edits them: add or remove an entry, saved to profile.json. */
+/** The preferences of whoever is watching (Profiles.kt), as the tablet/phone app edits them: add or remove an entry. */
 object Prefs {
     // simple lists of words or titles in profile.json
     private val LISTS = listOf("favourite_titles", "kids_titles", "like_words", "dislike_words")
@@ -14,6 +14,7 @@ object Prefs {
         out.put("priority_titles", JSONArray(p.optJSONObject("priority_titles")?.keys()?.asSequence()?.toList() ?: emptyList<String>()))
         out.put("sports_teams", JSONArray(p.optJSONObject("sports_teams")?.keys()?.asSequence()?.toList() ?: emptyList<String>()))
         for (k in LISTS) out.put(k, p.optJSONArray(k) ?: JSONArray())
+        out.put("profile", Profiles.active().json())         // whose preferences these are
         return out
     }
 
@@ -45,7 +46,7 @@ object Prefs {
             }
             else -> return JSONObject().put("ok", false).put("message", "Unknown preference.")
         }
-        Files.saveProfile(p)
+        Profiles.saveTaste(field, p.get(field))
         Engine.requestRank()                       // picks reflect the change within a second or two
         return view().put("ok", true).put("message", if (add) "Added \"$value\"." else "Removed \"$value\".")
     }

@@ -43,6 +43,7 @@ object Engine {
         platform = p
         Files.init(app)
         db = Db(app)
+        knownProfile = runCatching { Profiles.activeId() }.getOrDefault(Profiles.MAIN)
     }
 
     fun say(msg: String) {
@@ -72,7 +73,7 @@ object Engine {
         val now = T.now()
         val outcome = if (outcome0 == "next" && now - cur.started >= WATCHED) "watched" else outcome0
         db.writableDatabase.execSQL("UPDATE history SET ended=?, outcome=? WHERE id=?", arrayOf<Any>(now, outcome, cur.id))
-        for (k in listOf("current", "current_stop", "current_start", "current_key", "current_grace")) db.setMeta(k, null)
+        for (k in listOf("current", "current_stop", "current_start", "current_key", "current_grace", "current_ends")) db.setMeta(k, null)
         requestRank()
         return cur
     }
@@ -80,6 +81,7 @@ object Engine {
     // ---------- picks: ranked in the background so Next / Back / taps never wait ----------
 
     @Volatile private var ranked: List<Candidate> = emptyList()
+    @Volatile private var rankedFor = ""                  // whose picks they are (a profile switch makes them stale)
     @Volatile private var sched: List<Slot> = emptyList()
     @Volatile var lastRankMs = 0L
     private val rankSignal = java.util.concurrent.LinkedBlockingQueue<Int>(1)
@@ -93,29 +95,34 @@ object Engine {
             rankSignal.poll(30, java.util.concurrent.TimeUnit.SECONDS)
             try {
                 val t0 = SystemClock.elapsedRealtime()
+                val pf = Profiles.activeId()
                 val (t, k) = exclusions()
-                ranked = Picker.candidates(db, t, k, rng())
+                ranked = Picker.candidates(db, t, k, rng()); rankedFor = pf
                 lastRankMs = SystemClock.elapsedRealtime() - t0
+                // "Up next" is worked out afresh when what's on changes, and every two minutes (it ranks the guide a few times over)
                 val key = schedKey()
-                val s = computeSchedule(3)
-                sched = s; schedFor = key
+                if (key != schedFor || sched.isEmpty() || SystemClock.elapsedRealtime() - schedAt > 120_000) {
+                    val s = computeSchedule(3)
+                    sched = s; schedFor = key; schedAt = SystemClock.elapsedRealtime()
+                }
             } catch (e: Exception) { Log.w("SmartChannel", "ranking failed", e) }
         }
     }
 
     private fun exclusions(): Pair<MutableSet<String>, Set<String>> {
         val since = (T.now() - RECENT).toString()
-        val titles = db.keys("SELECT title_key FROM history WHERE started>? AND outcome IN ('next','never','watched')", since)
+        val pf = Profiles.activeId()
+        val titles = db.keys("SELECT title_key FROM history WHERE profile=? AND started>? AND outcome IN ('next','never','watched')", pf, since)
         val keys = db.keys("SELECT c.guide_key FROM history h JOIN channels c ON c.stream_id=h.stream_id WHERE h.started>? AND h.outcome='failed'", since)
         keys += WrongShows.skippedKeys(db)        // reported as showing the wrong thing: skipped until that programme ends
         current()?.let { titles += it.titleKey; if (it.origKey.isNotEmpty()) titles += it.origKey }
         // and the original-language titles of what was played or skipped lately (so its dubbed copy isn't offered next)
-        db.keys("SELECT orig_key FROM history WHERE started>? AND outcome IN ('next','never','watched') AND orig_key != ''", since).forEach { titles += it }
+        db.keys("SELECT orig_key FROM history WHERE profile=? AND started>? AND outcome IN ('next','never','watched') AND orig_key != ''", pf, since).forEach { titles += it }
         val teams = Files.profile().optJSONObject("sports_teams")?.keys()?.asSequence()?.toList() ?: emptyList()
-        db.readableDatabase.rawQuery("SELECT reason FROM history WHERE started>? AND outcome IN ('next','never')", arrayOf(since)).use { c ->
+        db.readableDatabase.rawQuery("SELECT reason FROM history WHERE profile=? AND started>? AND outcome IN ('next','never')", arrayOf(pf, since)).use { c ->
             while (c.moveToNext()) for (t in teams) if ("$t!" in (c.getString(0) ?: "")) titles += "team:${t.lowercase()}"
         }
-        db.keys("SELECT title_key FROM bans").forEach { titles += it }
+        db.keys("SELECT title_key FROM bans WHERE profile=?", pf).forEach { titles += it }
         return titles to keys
     }
     private fun rng() = Random(T.now() / 600)
@@ -123,7 +130,9 @@ object Engine {
     /** The ranked list, minus anything skipped / played / banned since it was ranked. Takes milliseconds. */
     fun picks(n: Int = 10): List<Candidate> {
         var r = ranked
-        if (r.isEmpty()) { val (t, k) = exclusions(); r = Picker.candidates(db, t, k, rng()); ranked = r }
+        if (r.isEmpty() || rankedFor != Profiles.activeId()) {
+            val pf = Profiles.activeId(); val (t, k) = exclusions(); r = Picker.candidates(db, t, k, rng()); ranked = r; rankedFor = pf
+        }
         val (titles, keys) = exclusions()
         val shows = titles.filterNot { it.startsWith("team:") }
         val now = T.now()
@@ -139,31 +148,55 @@ object Engine {
     // which programme (and end time) the kept schedule was worked out for: a background re-rank that started before a
     // switch can finish after it, and its schedule (for the old programme) mustn't be shown for the new one
     @Volatile private var schedFor = ""
-    private fun schedKey() = "${db.meta("current")}:${db.meta("current_stop")}"
+    @Volatile private var schedAt = 0L
+    private fun schedKey() = "${Profiles.activeId()}:${db.meta("current")}:${db.meta("current_stop")}"
 
     fun schedule(n: Int = 3): List<Slot> {
         val key = schedKey()
         val s = sched
         if (s.isNotEmpty() && schedFor == key) return s.take(n)
-        return computeSchedule(3).also { sched = it; schedFor = key }.take(n)
+        return computeSchedule(3).also { sched = it; schedFor = key; schedAt = SystemClock.elapsedRealtime() }.take(n)
     }
 
     private fun computeSchedule(n: Int): List<Slot> {
         val now = T.now()
-        val cur = current()
-        // the next pick follows when this one is allowed to finish (its guide end plus the overrun allowance)
-        var t = if (cur != null) maxOf((db.meta("current_stop")?.toLongOrNull() ?: now) + (db.meta("current_grace")?.toLongOrNull() ?: 0), now) else now
         var (titles, keys) = exclusions()
         val out = mutableListOf<Slot>(); val r = rng()
+        // what's on now ends at its guide end; with nothing on, the first pick plays straight away
+        var stop: Long? = null; var ends = Ends.SHOW
+        if (current() != null) {
+            stop = db.meta("current_stop")?.toLongOrNull() ?: now
+            ends = runCatching { Ends.valueOf(db.meta("current_ends") ?: "") }.getOrDefault(Ends.SHOW)
+        }
         repeat(n) {
-            if (t > now + 86400) return@repeat
-            val c = Picker.candidates(db, titles, keys, r, t).firstOrNull() ?: return@repeat
-            out += Slot(t, c)
+            val s = nextSlot(stop, ends, now, titles, keys, r) ?: return@repeat
+            if (s.at > now + 86400) return@repeat
+            out += s
+            val c = s.c
             titles = (titles + c.titleKey + (if (c.origKey.isNotEmpty()) setOf(c.origKey) else emptySet()) +
                 (if (c.team.isNotEmpty()) setOf("team:${c.team.lowercase()}") else emptySet())).toMutableSet()
-            t = maxOf(c.stop, t + 900)
+            stop = maxOf(c.stop, s.at + 900); ends = ends(c)
         }
         return out
+    }
+
+    /**
+     * When to switch, and to what, after a programme that ends (by the guide) at [stop].
+     * Normally the best pick is one starting as this one ends, and the switch is at its start time, to the minute, so it's
+     * seen from the beginning. A show may be left up to 2 minutes before its listed end for that (its last minutes are
+     * credits); a film is never left before its end. Live sport, and anything with no new programme starting at the
+     * boundary, gets the overrun allowance instead (an overrunning match or film isn't cut off), and if the best pick then
+     * starts within a few minutes it's waited for.
+     */
+    private fun nextSlot(stop: Long?, ends: Ends, now: Long, titles: Set<String>, keys: Set<String>, r: Random): Slot? {
+        if (stop == null) return Picker.candidates(db, titles, keys, r, now).firstOrNull()?.let { Slot(now, it) }
+        if (ends != Ends.SPORT) {
+            val c = Picker.candidates(db, titles, keys, r, maxOf(stop, now), boundary = true).firstOrNull()
+            if (c != null && c.start >= stop - 120) return Slot(maxOf(c.start, stop - earlyCut(ends), now), c)
+        }
+        val at = maxOf(stop + overrun(ends), now)
+        val c = Picker.candidates(db, titles, keys, r, at).firstOrNull() ?: return null
+        return Slot(maxOf(c.start, at), c)
     }
 
     fun findPick(key: String): Candidate? = picks(40).firstOrNull { it.guideKey == key }
@@ -197,12 +230,12 @@ object Engine {
                 it.getString(2) ?: "", it.getString(1) ?: "", it.getString(6) ?: "", it.getLong(5), guideKey, it.getLong(3), it.getLong(4), "", "")
         }
         val pick = c ?: return msg(false, "Nothing is on that channel right now.")
-        db.writableDatabase.execSQL("UPDATE history SET outcome='watched' WHERE outcome='next' AND started>? AND (title_key=? OR channel=?)",
-            arrayOf<Any>(now - RECENT, pick.titleKey, pick.channel))
+        db.writableDatabase.execSQL("UPDATE history SET outcome='watched' WHERE profile=? AND outcome='next' AND started>? AND (title_key=? OR channel=?)",
+            arrayOf<Any>(Profiles.activeId(), now - RECENT, pick.titleKey, pick.channel))
         val teams = Files.profile().optJSONObject("sports_teams")?.keys()?.asSequence()?.toList() ?: emptyList()
         val text = "${pick.title} ${pick.descr}".lowercase()
         for (t in teams) if (t.lowercase() in text) db.writableDatabase.execSQL(
-            "UPDATE history SET outcome='watched' WHERE outcome='next' AND started>? AND reason LIKE ?", arrayOf<Any>(now - RECENT, "%$t!%"))
+            "UPDATE history SET outcome='watched' WHERE profile=? AND outcome='next' AND started>? AND reason LIKE ?", arrayOf<Any>(Profiles.activeId(), now - RECENT, "%$t!%"))
         close("next")
         return start(pick)
     }
@@ -222,11 +255,12 @@ object Engine {
         val id = db.writableDatabase.insert("history", null, ContentValues().apply {
             put("started", T.now()); put("stream_id", c.streamId); put("channel", c.channel); put("title", c.title)
             put("title_key", c.titleKey); put("genre", c.genre); put("outcome", "playing"); put("reason", c.why.joinToString("; "))
-            put("orig_key", c.origKey)
+            put("orig_key", c.origKey); put("profile", Profiles.activeId())
         })
         db.setMeta("current", id.toString()); db.setMeta("current_stop", c.stop.toString())
         db.setMeta("current_start", c.start.toString()); db.setMeta("current_key", c.guideKey)
-        db.setMeta("current_grace", overrun(c).toString())
+        val e = ends(c)
+        db.setMeta("current_ends", e.name); db.setMeta("current_grace", overrun(e).toString())
         sched = emptyList()                 // "Up next" is worked out afresh for this show, not left over from the last one
         switchAskedAt = SystemClock.elapsedRealtime()
         requestRank()
@@ -260,10 +294,10 @@ object Engine {
     @Synchronized fun never(): JSONObject {
         val cur = current()
         if (cur != null) db.writableDatabase.insertWithOnConflict("bans", null, ContentValues().apply {
-            put("title_key", cur.titleKey); put("title", cur.title); put("created", T.now()) }, SQLiteDatabase.CONFLICT_REPLACE)
+            put("profile", Profiles.activeId()); put("title_key", cur.titleKey); put("title", cur.title); put("created", T.now()) }, SQLiteDatabase.CONFLICT_REPLACE)
         if (cur != null && cur.origKey.isNotEmpty() && cur.origKey != cur.titleKey)      // ban its original-language title too
             db.writableDatabase.insertWithOnConflict("bans", null, ContentValues().apply {
-                put("title_key", cur.origKey); put("title", cur.title); put("created", T.now()) }, SQLiteDatabase.CONFLICT_REPLACE)
+                put("profile", Profiles.activeId()); put("title_key", cur.origKey); put("title", cur.title); put("created", T.now()) }, SQLiteDatabase.CONFLICT_REPLACE)
         close("never")
         val r = start()
         if (!r.optBoolean("ok")) ui?.stopPlayback()     // banned, and nothing else on: don't leave it playing
@@ -290,7 +324,7 @@ object Engine {
     @Synchronized fun like(): JSONObject {
         val cur = current() ?: return msg(false, "Nothing is playing.")
         db.writableDatabase.insertWithOnConflict("likes", null, ContentValues().apply {
-            put("title_key", cur.titleKey); put("title", cur.title); put("created", T.now()) }, SQLiteDatabase.CONFLICT_REPLACE)
+            put("profile", Profiles.activeId()); put("title_key", cur.titleKey); put("title", cur.title); put("created", T.now()) }, SQLiteDatabase.CONFLICT_REPLACE)
         requestRank()
         return msg(true, "Noted: you like ${cur.title}.")
     }
@@ -299,8 +333,8 @@ object Engine {
     /** What CH− (back) would switch to, without switching: (title, channel), or null if there's nothing to go back to. */
     fun backPreview(): Pair<String, String>? {
         val cur = current()
-        db.readableDatabase.rawQuery("SELECT title, title_key, channel FROM history WHERE ended IS NOT NULL " +
-            "AND outcome IN ('next','watched','stopped') AND started>? ORDER BY id DESC", arrayOf((T.now() - RECENT).toString())).use { c ->
+        db.readableDatabase.rawQuery("SELECT title, title_key, channel FROM history WHERE profile=? AND ended IS NOT NULL " +
+            "AND outcome IN ('next','watched','stopped') AND started>? ORDER BY id DESC", arrayOf(Profiles.activeId(), (T.now() - RECENT).toString())).use { c ->
             while (c.moveToNext()) if (cur == null || (c.getString(1) ?: "") != cur.titleKey) return (c.getString(0) ?: "") to (c.getString(2) ?: "")
         }
         return null
@@ -310,15 +344,15 @@ object Engine {
         val cur = current(); val now = T.now()
         data class H(val id: Long, val streamId: Long, val title: String, val tk: String, val genre: String, val channel: String, val reason: String)
         val rows = mutableListOf<H>()
-        db.readableDatabase.rawQuery("SELECT id, stream_id, title, title_key, genre, channel, reason FROM history WHERE ended IS NOT NULL " +
-            "AND outcome IN ('next','watched','stopped') AND started>? ORDER BY id DESC", arrayOf((now - RECENT).toString())).use { c ->
+        db.readableDatabase.rawQuery("SELECT id, stream_id, title, title_key, genre, channel, reason FROM history WHERE profile=? AND ended IS NOT NULL " +
+            "AND outcome IN ('next','watched','stopped') AND started>? ORDER BY id DESC", arrayOf(Profiles.activeId(), (now - RECENT).toString())).use { c ->
             while (c.moveToNext()) rows += H(c.getLong(0), c.getLong(1), c.getString(2) ?: "", c.getString(3) ?: "", c.getString(4) ?: "", c.getString(5) ?: "", c.getString(6) ?: "")
         }
         val prev = (if (cur != null) rows.firstOrNull { it.tk != cur.titleKey } else rows.firstOrNull()) ?: return msg(false, "Nothing to go back to.")
         val gk = db.readableDatabase.rawQuery("SELECT guide_key FROM channels WHERE stream_id=?", arrayOf(prev.streamId.toString())).use {
             if (it.moveToFirst()) it.getString(0) else null } ?: return msg(false, "That channel is gone from the list.")
         if (cur != null) close("next")
-        db.writableDatabase.execSQL("UPDATE history SET outcome='watched' WHERE title_key=? AND outcome='next' AND started>?", arrayOf<Any>(prev.tk, now - RECENT))
+        db.writableDatabase.execSQL("UPDATE history SET outcome='watched' WHERE profile=? AND title_key=? AND outcome='next' AND started>?", arrayOf<Any>(Profiles.activeId(), prev.tk, now - RECENT))
         var st = now; var sp = now + 1800
         db.readableDatabase.rawQuery("SELECT start, stop FROM programmes WHERE guide_key=? AND start<=? AND stop>?", arrayOf(gk, now.toString(), now.toString())).use {
             if (it.moveToFirst()) { st = it.getLong(0); sp = it.getLong(1) }
@@ -345,8 +379,8 @@ object Engine {
         val out = mutableListOf<Past>(); val seen = HashSet<String>()
         db.readableDatabase.rawQuery("""SELECT h.title, h.title_key, h.genre, h.channel, h.stream_id, h.started, COALESCE(h.ended, ?), COALESCE(c.guide_key, '')
                 FROM history h LEFT JOIN channels c ON c.stream_id = h.stream_id
-                WHERE h.started > ? AND h.outcome NOT IN ('failed', 'wrong') ORDER BY h.id DESC LIMIT 300""",
-            arrayOf(now.toString(), (now - 2 * 86400).toString())).use { c ->
+                WHERE h.profile = ? AND h.started > ? AND h.outcome NOT IN ('failed', 'wrong') ORDER BY h.id DESC LIMIT 300""",
+            arrayOf(now.toString(), Profiles.activeId(), (now - 2 * 86400).toString())).use { c ->
             while (c.moveToNext() && out.size < n) {
                 val tk = c.getString(1) ?: ""
                 if (tk.isEmpty() || tk == curKey || tk in seen) continue
@@ -383,10 +417,40 @@ object Engine {
         if (!p.onNow) return msg(false, "${p.title} isn't on now.")
         val now = T.now()
         if (current() != null) close("next")
-        db.writableDatabase.execSQL("UPDATE history SET outcome='watched' WHERE title_key=? AND outcome='next' AND started>?", arrayOf<Any>(p.titleKey, now - RECENT))
+        db.writableDatabase.execSQL("UPDATE history SET outcome='watched' WHERE profile=? AND title_key=? AND outcome='next' AND started>?", arrayOf<Any>(Profiles.activeId(), p.titleKey, now - RECENT))
         tries = mutableListOf(Candidate(0.0, listOf("from your history"), p.title, p.titleKey, p.genre, "", p.channel, p.streamId, p.guideKey, p.start, p.stop, "", ""))
         playNext()
         return msg(true, "Back to ${p.title}")
+    }
+
+    // ---------- profiles: who's watching ----------
+
+    @Volatile private var knownProfile = Profiles.MAIN
+
+    /** Switch to another profile ("Who's watching?" on the TV, or the tablet app). What's on makes way for their pick. */
+    @Synchronized fun switchProfile(id: String): JSONObject {
+        val p = Profiles.find(id) ?: return msg(false, "No such profile.")
+        if (p.id == Profiles.activeId() && p.id == knownProfile) { say("Already watching as ${p.name}."); return msg(true, "Already watching as ${p.name}.") }
+        Profiles.setActive(p.id)
+        return profileChanged() ?: msg(true, "Watching as ${p.name}.")
+    }
+
+    /**
+     * After any change to the profiles: the picks are worked out afresh, and if whoever is watching changed, what's on
+     * is swapped for the new profile's pick (so switching to Kids never leaves a grown-up programme on). Returns the
+     * message when it switched.
+     */
+    @Synchronized fun profileChanged(): JSONObject? {
+        ranked = emptyList(); sched = emptyList(); requestRank()
+        val a = Profiles.active()
+        if (a.id == knownProfile) return null
+        knownProfile = a.id
+        if (current() == null) { say("Watching as ${a.name}."); return msg(true, "Watching as ${a.name}.") }
+        close("stopped")
+        val r = start()
+        val m = "Watching as ${a.name}. " + r.optString("message")
+        say(m)
+        return r.put("message", m)
     }
 
     @Synchronized fun stop(openMyTvOnline: Boolean = false): JSONObject {
@@ -396,35 +460,57 @@ object Engine {
         return msg(true, "Stopped.")
     }
 
-    /**
-     * How long past its guide end a programme is left to run before moving on. Broadcasts often run a few minutes behind
-     * the guide (films and live sport most of all), and the ending matters more than the first minutes of the next pick.
-     */
-    private fun overrun(c: Candidate): Long {
+    /** What kind of ending a programme has, which decides how it hands over to the next pick (see [nextSlot]). */
+    enum class Ends { SHOW, FILM, SPORT }
+
+    private fun ends(c: Candidate): Ends {
         val sport = c.team.isNotEmpty() || c.guideKey.startsWith("ev:") || c.why.any { it == "live" || it == "your sport" }
-        if (sport) return 20 * 60L
+        if (sport) return Ends.SPORT
         val film = c.why.any { it.startsWith("well-regarded film") } || runCatching {
             db.readableDatabase.rawQuery("SELECT kind FROM title_info WHERE title_key=?", arrayOf(c.titleKey)).use { it.moveToFirst() && it.getString(0) == "movie" }
         }.getOrDefault(false)
-        return if (film) 8 * 60L else 3 * 60L
+        return if (film) Ends.FILM else Ends.SHOW
     }
 
     /**
-     * Every 30 s: once the programme is over (its guide end plus the overrun allowance, so a late-running ending isn't
-     * cut off), move on to the next pick. If the best next pick starts in the next few minutes, wait for it, so it's
-     * seen from the start rather than joined part-way.
+     * How long past its guide end a programme is left to run when no new programme starts as it ends. Broadcasts often
+     * run a few minutes behind the guide (films and live sport most of all), and then nothing is lost by waiting.
+     */
+    private fun overrun(e: Ends): Long = when (e) { Ends.SPORT -> 20 * 60L; Ends.FILM -> 8 * 60L; Ends.SHOW -> 3 * 60L }
+
+    /** How long before its listed end a programme may be left, to catch the start of a next pick listed slightly earlier. */
+    private fun earlyCut(e: Ends): Long = if (e == Ends.SHOW) 120L else 0L
+
+    /**
+     * Every 5 s: at the switch time worked out for "Up next" (the next pick's start, or the end plus the overrun allowance;
+     * see [nextSlot]), move on to that pick. Checked often so the switch lands within seconds of the start; the stream
+     * itself runs a few seconds behind the broadcast, so the opening isn't missed.
      */
     @Synchronized fun advanceIfEnded() {
         val cur = current() ?: return
         val u = ui
         if (u == null || !u.isPlaying()) return
         val stopAt = db.meta("current_stop")?.toLongOrNull() ?: return
-        val grace = db.meta("current_grace")?.toLongOrNull() ?: 3 * 60L
         val now = T.now()
-        if (now < stopAt + grace) return
-        val next = picks(1).firstOrNull()
-        if (next != null && next.start > now && now < stopAt + grace + 10 * 60) return
-        close("watched"); say("${cur.title} ended."); start()
+        if (now < stopAt - 180) return            // nothing switches more than a couple of minutes before the listed end
+        val slot = schedule(1).firstOrNull()
+        val due = slot?.at ?: (stopAt + (db.meta("current_grace")?.toLongOrNull() ?: 3 * 60L))
+        if (now < due) return
+        val next = slot?.c?.takeIf { stillOn(it, now) }
+        close("watched"); say("${cur.title} ended.")
+        if (next == null) { start(); return }
+        // the scheduled pick first, then the best of the rest in case its stream won't start
+        tries = (listOf(next) + picks(4).filter { it.guideKey != next.guideKey }).take(4).toMutableList()
+        playNext()
+    }
+
+    /** Whether a pick worked out earlier is still on, and hasn't been skipped, banned or reported since. */
+    private fun stillOn(c: Candidate, now: Long): Boolean {
+        if (c.stop <= now + 120) return false
+        val (titles, keys) = exclusions()
+        if (c.guideKey in keys) return false
+        if (c.team.isNotEmpty() && "team:${c.team.lowercase()}" in titles) return false
+        return titles.filterNot { it.startsWith("team:") }.none { Picker.sameShow(c.titleKey, it) || Picker.sameShow(c.origKey, it) }
     }
 
     private fun msg(ok: Boolean, m: String) = JSONObject().put("ok", ok).put("message", m)
@@ -435,6 +521,7 @@ object Engine {
         val out = JSONObject().put("now", T.now()).put("refreshed", db.meta("refreshed") ?: JSONObject.NULL)
             .put("theme", Settings.theme())      // so every open app follows a change of look straight away
             .put("setup", Setup.status())         // the product edition: whether it still needs setting up, and loading progress
+            .put("profiles", Profiles.view())     // who's watching, and who else could be
         val cur = current()
         if (cur != null) {
             val st = db.meta("current_start")?.toLongOrNull(); val sp = db.meta("current_stop")?.toLongOrNull()

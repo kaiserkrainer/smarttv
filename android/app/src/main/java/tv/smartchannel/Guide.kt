@@ -116,7 +116,7 @@ class Guide(private val db: Db, private val log: (String) -> Unit) {
 
     fun refresh(force: Boolean = false) {
         val c = Files.config()
-        Pool.setCountries(Files.profile().strList("countries"))
+        Pool.setCountries(Files.mainProfile().strList("countries"))
         if (c.optString("type") == "m3u") fetchPlaylist(c, force) else fetchXtream(c, force)
         loadProgrammes()
         if (!BuildConfig.PRODUCT) LtGuide(db, log).fill()          // tv3.lt is only used for the home box

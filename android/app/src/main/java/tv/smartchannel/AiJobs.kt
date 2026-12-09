@@ -13,11 +13,14 @@ import java.time.ZoneId
 object AiJobs {
     @Volatile var busy = ""
 
-    /** Runs whatever is due. Called after each guide refresh and when a key is saved. */
+    /**
+     * Runs whatever is due. Called after each guide refresh and when a key is saved.
+     * The Lithuanian guide filler ([ltFill]) is switched off: it web-researched every Lithuanian channel without a guide
+     * each night, mostly finding nothing, and was most of the API bill. tv3.lt's guide still fills what it can.
+     */
     fun runDue(forceWeekly: Boolean = false) {
         if (!Ai.configured() || busy.isNotEmpty()) return
         try {
-            busy = "Lithuanian guide"; ltFill()
             busy = "title details"; titleDetails()
             val last = Engine.db.meta("weekly_scan")?.toLongOrNull() ?: 0
             if (forceWeekly || T.now() - last >= 7 * 86400) { busy = "weekly highlights"; weeklyScan() }
@@ -83,7 +86,7 @@ object AiJobs {
     // ---------- 2. weekly highlights from TV magazines ----------
 
     fun weeklyScan() {
-        val prof = Files.profile()
+        val prof = Files.mainProfile()
         val teams = prof.optJSONObject("sports_teams")?.keys()?.asSequence()?.toList() ?: emptyList()
         val today = LocalDate.now(T.LT); val end = today.plusDays(7)
         val sportsLine = "for these sports and teams: ${teams.joinToString(", ").ifEmpty { "none" }}"

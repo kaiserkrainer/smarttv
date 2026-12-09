@@ -36,23 +36,27 @@ object Learner {
 
     class Model(val pos: Map<String, Double>, val neg: Map<String, Double>,
                 val labels: Map<String, Pair<String, List<String>>>, val xmas: Set<String>,
-                val votes: Int, val built: Long, val lastId: Long)
+                val votes: Int, val built: Long, val lastId: Long, val profile: String = Profiles.MAIN)
 
     class Verdict(val points: Double, val why: String?)
     private val NONE = Verdict(0.0, null)
 
     @Volatile private var cached: Model? = null
 
-    /** The current model; rebuilt (it takes milliseconds) when a play has finished, or every ten minutes. */
+    /**
+     * The current model for whoever is watching (each profile learns only from its own watching); rebuilt (it takes
+     * milliseconds) when a play has finished, the profile changed, or every ten minutes.
+     */
     fun model(db: Db): Model {
-        val lastId = db.readableDatabase.rawQuery("SELECT COALESCE(MAX(id), 0) FROM history WHERE ended IS NOT NULL", null)
+        val pf = Profiles.activeId()
+        val lastId = db.readableDatabase.rawQuery("SELECT COALESCE(MAX(id), 0) FROM history WHERE profile=? AND ended IS NOT NULL", arrayOf(pf))
             .use { if (it.moveToFirst()) it.getLong(0) else 0L }
         val m = cached
-        if (m != null && m.lastId == lastId && T.now() - m.built < 600) return m
-        return build(db, lastId).also { cached = it }
+        if (m != null && m.profile == pf && m.lastId == lastId && T.now() - m.built < 600) return m
+        return build(db, lastId, pf).also { cached = it }
     }
 
-    private fun build(db: Db, lastId: Long): Model {
+    private fun build(db: Db, lastId: Long, pf: String): Model {
         val r = db.readableDatabase
         val labels = HashMap<String, Pair<String, List<String>>>()
         val xmas = HashSet<String>()
@@ -65,8 +69,8 @@ object Learner {
         }
         val pos = HashMap<String, Double>(); val neg = HashMap<String, Double>()
         val now = T.now(); var votes = 0
-        r.rawQuery("SELECT started, ended, outcome, title_key, channel, reason FROM history WHERE ended IS NOT NULL AND started > ?",
-            arrayOf((now - 120 * 86400L).toString())).use { c ->
+        r.rawQuery("SELECT started, ended, outcome, title_key, channel, reason FROM history WHERE profile=? AND ended IS NOT NULL AND started > ?",
+            arrayOf(pf, (now - 120 * 86400L).toString())).use { c ->
             while (c.moveToNext()) {
                 val started = c.getLong(0)
                 val v = vote(started, c.getLong(1), c.getString(2) ?: "", c.getString(5) ?: "")
@@ -80,7 +84,7 @@ object Learner {
                 for (f in keys) for (k in arrayOf("$f|$s", "$f|")) into[k] = (into[k] ?: 0.0) + w
             }
         }
-        return Model(pos, neg, labels, xmas, votes, now, lastId)
+        return Model(pos, neg, labels, xmas, votes, now, lastId, pf)
     }
 
     private fun vote(started: Long, ended: Long, outcome: String, reason: String): Double {

@@ -152,9 +152,10 @@ class PlayerActivity : Activity(), PlayerUi {
     private var listSel = 0
     // the side panel shows either the skip-order list (yellow / guide / ▶) or the history (☰): one box, so opening one
     // always closes the other, and the banner closes for either
-    private enum class Panel { PICKS, HISTORY }
+    private enum class Panel { PICKS, HISTORY, PROFILES }
     private var panel = Panel.PICKS
     private var historyItems: List<Engine.Past> = emptyList()
+    private var profileItems: List<Profiles.P> = emptyList()
     private var historyNext: Map<String, Pair<Long, String>> = emptyMap()
     private lateinit var listTitle: TextView
     private lateinit var listHint: TextView
@@ -301,17 +302,18 @@ class PlayerActivity : Activity(), PlayerUi {
 
     /**
      * On a Formuler IR1 remote: Guide (KEYCODE_12) opens or closes "Also on now", and the three programmable buttons
-     * (F1, F2, F3) switch subtitles, change the look and put Santa hats on faces. Only while this screen is showing;
-     * everywhere else the buttons stay the box's.
+     * (F1, F2, F3) switch subtitles, change the look and put Santa hats on faces; the ★ Favourite button (F4) opens
+     * "Who's watching?". Only while this screen is showing; everywhere else the buttons stay the box's.
      */
     private fun boxButton(e: KeyEvent): Boolean {
-        if (e.keyCode !in setOf(KeyEvent.KEYCODE_12, KeyEvent.KEYCODE_F1, KeyEvent.KEYCODE_F2, KeyEvent.KEYCODE_F3)) return false
+        if (e.keyCode !in setOf(KeyEvent.KEYCODE_12, KeyEvent.KEYCODE_F1, KeyEvent.KEYCODE_F2, KeyEvent.KEYCODE_F3, KeyEvent.KEYCODE_F4)) return false
         if (setupPanel.visibility == View.VISIBLE) return false
         if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) when (e.keyCode) {
             KeyEvent.KEYCODE_12 -> if (listPanel.visibility == View.VISIBLE && panel == Panel.PICKS) hideList() else showList()
             KeyEvent.KEYCODE_F1 -> toggleSubtitles()
             KeyEvent.KEYCODE_F2 -> nextLook()
             KeyEvent.KEYCODE_F3 -> setSantaHats(santa == null)
+            KeyEvent.KEYCODE_F4 -> toggleProfiles()
         }
         return true
     }
@@ -457,8 +459,13 @@ class PlayerActivity : Activity(), PlayerUi {
             KeyEvent.KEYCODE_F1 -> toggleSubtitles()
             KeyEvent.KEYCODE_F2 -> nextLook()
             KeyEvent.KEYCODE_F3 -> setSantaHats(santa == null)
+            // ★ Favourite: who's watching
+            KeyEvent.KEYCODE_F4, KeyEvent.KEYCODE_BOOKMARK -> toggleProfiles()
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_INFO ->
-                if (listOpen && panel == Panel.HISTORY) historyItems.getOrNull(listSel)?.let { p ->
+                if (listOpen && panel == Panel.PROFILES) profileItems.getOrNull(listSel)?.let { p ->
+                    hideList(); thread { Engine.switchProfile(p.id) }     // the engine says "Watching as ..." itself
+                }
+                else if (listOpen && panel == Panel.HISTORY) historyItems.getOrNull(listSel)?.let { p ->
                     if (p.onNow) { hideList(); act { Engine.returnTo(p) } }
                     else showToast(historyNext[p.title.lowercase()]?.let { (at, ch) -> "${p.title} has ended. Next on ${whenText(at)}, ${shortChannel(ch)}" }
                         ?: "${p.title} has ended, and isn't in the guide again yet.")
@@ -503,6 +510,7 @@ class PlayerActivity : Activity(), PlayerUi {
             // (santa_sleigh, santa_rudolph, santa_santa, santa_snowman, santa_angels, santa_gingerbread, santa_presents,
             // santa_trees, santa_bells, santa_lights, santa_holly; santa_drift fills up the snow along the bottom)
             "santa" -> setSantaHats(santa == null)
+            "profiles" -> toggleProfiles()
             "santa_flight" -> festive?.show("sleigh")
             "santa_peek" -> festive?.show("rudolph")
             else -> if (name.startsWith("santa_")) festive?.show(name.removePrefix("santa_"))
@@ -584,6 +592,7 @@ class PlayerActivity : Activity(), PlayerUi {
             val l = label(t); row.addView(l); if (c == RED) legendRedLabel = l
         } else { row.addView(key("▶")); row.addView(label("list")) }
         row.addView(key("☰")); row.addView(label("history"))
+        row.addView(key("★")); row.addView(label("profiles"))
         return row
     }
 
@@ -756,6 +765,7 @@ class PlayerActivity : Activity(), PlayerUi {
 
     private fun showList() = openPanel(Panel.PICKS)
     private fun showHistory() = openPanel(Panel.HISTORY)
+    private fun toggleProfiles() { if (listPanel.visibility == View.VISIBLE && panel == Panel.PROFILES) hideList() else openPanel(Panel.PROFILES) }
 
     /**
      * Opens the side panel with the skip-order list or the history. The banner closes first, so the panel never opens
@@ -765,8 +775,11 @@ class PlayerActivity : Activity(), PlayerUi {
         thread {
             val items = if (which == Panel.PICKS) Engine.picks(7) else emptyList()
             val past = if (which == Panel.HISTORY) runCatching { Engine.history(15) }.getOrDefault(emptyList()) else emptyList()
+            val people = if (which == Panel.PROFILES) runCatching { Profiles.list() }.getOrDefault(emptyList()) else emptyList()
+            val watching = if (which == Panel.PROFILES) runCatching { Profiles.activeId() }.getOrDefault(Profiles.MAIN) else ""
             main.post {
-                panel = which; listItems = items; historyItems = past; historyNext = emptyMap(); listSel = 0
+                panel = which; listItems = items; historyItems = past; historyNext = emptyMap(); profileItems = people
+                listSel = if (which == Panel.PROFILES) people.indexOfFirst { it.id == watching }.coerceAtLeast(0) else 0
                 setListHeading(); renderList()
                 if (listPanel.visibility == View.VISIBLE) {          // already open (or closing): stay open, showing this one
                     listPanel.animate().cancel(); listPanel.animate().translationX(0f).alpha(1f).setDuration(200).start()
@@ -793,19 +806,25 @@ class PlayerActivity : Activity(), PlayerUi {
     }
     private fun hideList() { listPanel.animate().alpha(0f).translationX(dp(60f)).setDuration(250).withEndAction { listPanel.visibility = View.GONE }.start() }
     private fun moveSel(d: Int) {
-        val n = if (panel == Panel.HISTORY) historyItems.size else listItems.size
+        val n = when (panel) { Panel.HISTORY -> historyItems.size; Panel.PROFILES -> profileItems.size; else -> listItems.size }
         if (n == 0) return
         listSel = (listSel + d).mod(n); renderList()
     }
 
     private fun setListHeading() {
         val history = panel == Panel.HISTORY
+        val people = panel == Panel.PROFILES
         listTitle.text = when {
+            people && look.candy -> "✨ Who's watching? ✨"
+            people && look.retro -> "WHO'S WATCHING?"
+            people -> "Who's watching?"
             look.candy -> if (history) "✨ Your history ✨" else "✨ Also on now ✨"
             look.retro -> if (history) "HISTORY  ·  WATCHED LATELY" else "ALSO ON NOW  ·  SKIP ORDER"
             else -> if (history) "History" else "Also on now"
         }
         listHint.text = when {
+            people && look.retro -> "▲▼ choose   ·   OK switch   ·   ◀ close"
+            people -> "Each has their own picks   ·   ▲▼ choose   ·   OK switch   ·   ◀ close"
             history && look.retro -> "▲▼ choose   ·   OK go back to it   ·   ◀ close"
             history -> "Watched lately   ·   ▲▼ choose   ·   OK go back to it   ·   ◀ close"
             look.retro -> "▲▼ choose   ·   OK watch   ·   ◀ close"
@@ -843,7 +862,8 @@ class PlayerActivity : Activity(), PlayerUi {
 
     /** The panel's rows: the skip-order list (numbered) or the history (when each was on, and whether it still is). */
     private fun renderList() {
-        if (panel == Panel.HISTORY) {
+        if (panel == Panel.PROFILES) fillRows(profileItems.size) { i -> profileRow(i) }
+        else if (panel == Panel.HISTORY) {
             if (historyItems.isEmpty()) {
                 listRows.removeAllViews()
                 listRows.addView(TextView(this).apply {
@@ -853,6 +873,15 @@ class PlayerActivity : Activity(), PlayerUi {
             val c = listItems[i]
             panelRow("${i + 1}", true, c.title, "${T.hm(c.start)}–${T.hm(c.stop)}  ·  ${c.channel}", look.muted, i == listSel)
         }
+    }
+
+    /** A profile: its initial, its name, and whether it's the one watching now. */
+    private fun profileRow(i: Int): View {
+        val p = profileItems[i]
+        val now = p.id == Profiles.activeId()
+        val kind = when { p.kids -> "Kids' programmes only"; p.id == Profiles.MAIN -> "The household's picks"; else -> "Their own picks" }
+        return panelRow(p.name.take(1).uppercase(), true, p.name, if (now) "▶ Watching now  ·  $kind" else kind,
+            if (now) look.accentText else look.muted, i == listSel)
     }
 
     private fun historyRow(i: Int): View {

@@ -73,7 +73,7 @@ object Host {
         }
         timers = Executors.newScheduledThreadPool(2) { r -> Thread(r, "timer").apply { isDaemon = true } }.apply {
             scheduleWithFixedDelay({ runCatching { ShowInfo.queueUpcoming() } }, 90, 30 * 60, TimeUnit.SECONDS)
-            scheduleWithFixedDelay({ runCatching { Engine.advanceIfEnded() } }, 30, 30, TimeUnit.SECONDS)
+            scheduleWithFixedDelay({ runCatching { Engine.advanceIfEnded() } }, 30, 5, TimeUnit.SECONDS)
             scheduleWithFixedDelay({ refreshIfDue() }, 5, 30 * 60, TimeUnit.SECONDS)
         }
     }
@@ -165,6 +165,7 @@ object Host {
                 method == "GET" && path == "/api/state" -> json(out, Engine.state())
                 method == "GET" && path == "/api/settings" -> json(out, Settings.status())
                 method == "GET" && path == "/api/profile" -> json(out, Prefs.view())
+                method == "GET" && path == "/api/profiles" -> json(out, Profiles.view())
                 method == "GET" && path == "/api/learned" -> json(out, Learner.summary(Engine.db))
                 method == "GET" && path == "/api/wrong" -> json(out, WrongShows.log(Engine.db))
                 method == "GET" && path == "/api/setup" -> json(out, Setup.status())
@@ -200,6 +201,9 @@ object Host {
             "wrong_status" -> WrongShows.setStatus(Engine.db, p)
             "guide_fix" -> WrongShows.fix(Engine.db, p).also { r -> if (r.optBoolean("reload")) thread(name = "guide") { refreshIfDue(force = true) } }
             "prefs" -> Prefs.change(p)
+            // profiles: switch who's watching; add, rename, kids on/off, remove
+            "profile_switch" -> Engine.switchProfile(p.optString("id"))
+            "profiles" -> Profiles.change(p)
             // setup (the product edition): try the TV service, then save it and load the channels
             "setup_check" -> Setup.check(p)
             "setup" -> Setup.apply(p).also { r -> if (r.optBoolean("ok")) thread(name = "setup") { refreshIfDue(force = true); Engine.requestRank() } }

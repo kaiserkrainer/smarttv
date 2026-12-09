@@ -100,7 +100,8 @@ kept on the box through guide refreshes, so they need no app update.
 are looked up as films first.
 
 **Optional AI** (your Anthropic API key): a weekly scan of TV magazines for premieres, national favourites and what's on
-for your sports; details for titles nobody else knows; schedules for Lithuanian channels with no guide.
+for your sports; details for titles nobody else knows. (Filling in schedules for Lithuanian channels with no guide by
+web research is switched off: it rarely found anything and was most of the API bill.)
 
 ## On the TV
 
@@ -111,6 +112,7 @@ for your sports; details for titles nobody else knows; schedules for Lithuanian 
 | OK or Info | show the banner: up next and the reasons for this pick, then what CH+ and CH− would switch to; press again for the expanded view with the full details, three each of up next and CH+, and the buttons |
 | ▶, Yellow or Guide | the skip-order list (▲▼ choose, OK watch, ◀ or Back close); the banner closes first, so the list never opens behind it |
 | ☰ (menu) | your history: the last shows watched (newest first, up to 15, over two days, leaving out moments spent flicking past). Ones still on say so (OK goes straight back); ones that have ended say when they're next on. It opens in the same panel as the skip-order list, so one replaces the other |
+| ★ Favourite (Formuler IR remote) | who's watching: the profiles (▲▼ choose, OK switch); see Profiles below |
 | The three programmable buttons (Formuler IR remote) | subtitles on or off / the next look / Santa mode (see below). The box keeps these for itself, so the app hears them through an accessibility service, **Smart Channel buttons**, switched on once in the box's Accessibility settings; the Guide button comes through the same way |
 | In the expanded view | ▼ onto the buttons, ◀ ▶ along them (Like, Never again, Wrong show?, Stop), OK presses one, ▲ back off them, Back closes (no key hints here: the buttons do it all) |
 | Red | never show this again (while the banner is expanded: wrong show, see below) |
@@ -136,9 +138,20 @@ closed captions North American channels carry inside the picture (IPTV streams a
 DVB subtitles; teletext subtitles (some UK and European channels) it can't read. When it's on, subtitles appear as soon
 as you land on a channel that has them.
 
-**When a programme ends:** broadcasts often run a few minutes behind the guide, so a programme is left to run past its
-guide end before the next pick (3 minutes, 8 for films, 20 for live sport); if the best next pick starts within the next
-few minutes, it waits for that, so it's seen from the start. "Up next" shows when that switch will be.
+**When a programme ends:** the next pick is normally one starting as it ends, and the switch happens at that start time,
+within a few seconds, so it's seen from the beginning. A show may be left up to 2 minutes before its listed end for that
+(its last minutes are credits); a film is never cut before its end. Live sport, and anything with no new programme
+starting as it ends, runs on past its guide end (20 minutes for sport, 8 for films, 3 otherwise), since broadcasts often
+run late; if the best pick then starts within a few minutes it waits for that. "Up next" shows when the switch will be.
+
+**Profiles:** each person can have their own profile, with their own preferences, likes, bans, history and what's been
+learned from their watching, so one person's skips don't change the picks for anyone else. "Everyone" is the household
+profile the app always had (it keeps all the earlier history), and a **Kids** profile comes ready to use. A kids profile
+only ever gets children's programmes: kids' channels, programmes described as for children or families, family films and
+the kids' favourite shows, and never news, sport, horror, thrillers, crime, grown-up cartoons or adult channels. Switch
+with the ★ button on the TV or the profile button at the top of the tablet app; switching changes what's on straight
+away. Add, rename or remove profiles, or make one a kids profile, in the tablet app's Settings. There's no lock: anyone
+can switch. Countries, the guide and the weekly AI scan are shared by everyone.
 
 **Santa mode** (the third programmable button, or Santa in the tablet app's remote): switches to the Freakshake look, puts
 cartoon Santa hats on faces (Android's own face finder; a hat appears once a face is confirmed, follows it, tilts with the

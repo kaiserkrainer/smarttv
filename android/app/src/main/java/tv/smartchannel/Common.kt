@@ -90,7 +90,10 @@ object Files {
     fun configured(): Boolean = File(dir, "config.json").exists()
     fun config(): JSONObject = JSONObject(File(dir, "config.json").readText())
     fun saveConfig(c: JSONObject) = File(dir, "config.json").writeText(c.toString(2))
-    fun profile(): JSONObject = JSONObject(File(dir, "profile.json").readText())
+    /** The tastes of whoever is watching (see Profiles). */
+    fun profile(): JSONObject = Profiles.tastes()
+    /** The household's own profile.json: what's shared by everyone (countries, the weekly scan's sports...). */
+    fun mainProfile(): JSONObject = JSONObject(File(dir, "profile.json").readText())
     fun saveProfile(p: JSONObject) = File(dir, "profile.json").writeText(p.toString(2))
 }
 
@@ -121,7 +124,7 @@ object Net {
     }
 }
 
-class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 8) {
+class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 9) {
     override fun onConfigure(db: SQLiteDatabase) { db.enableWriteAheadLogging() }
     override fun onCreate(db: SQLiteDatabase) {
         listOf(
@@ -141,7 +144,7 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 8) {
             """CREATE TABLE title_info (title_key TEXT PRIMARY KEY, title TEXT, kind TEXT, first_year INTEGER, genres TEXT,
                christmas INTEGER, quality INTEGER, updated INTEGER)""",
         ).forEach { db.execSQL(it) }
-        onUpgrade(db, 1, 8)
+        onUpgrade(db, 1, 9)
     }
     override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
         if (o < 2) db.execSQL("""CREATE TABLE IF NOT EXISTS show_info (title_key TEXT PRIMARY KEY, found INTEGER, fetched INTEGER,
@@ -168,6 +171,17 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "tv.db", null, 8) {
                 FROM wrong_guide""")
             db.execSQL("UPDATE meta SET v='1' WHERE k='refreshed' AND EXISTS (SELECT 1 FROM wrong_guide)")
             db.execSQL("DELETE FROM wrong_guide")
+        }
+        // profiles (Profiles.kt): history, likes and bans belong to whoever was watching; what there was is the household's
+        if (o < 9) {
+            db.execSQL("ALTER TABLE history ADD COLUMN profile TEXT NOT NULL DEFAULT 'main'")
+            db.execSQL("CREATE INDEX IF NOT EXISTS ix_history_profile ON history(profile, started)")
+            for (t in listOf("likes", "bans")) {
+                db.execSQL("CREATE TABLE ${t}_p (profile TEXT NOT NULL DEFAULT 'main', title_key TEXT, title TEXT, created INTEGER, PRIMARY KEY (profile, title_key))")
+                db.execSQL("INSERT INTO ${t}_p (profile, title_key, title, created) SELECT 'main', title_key, title, created FROM $t")
+                db.execSQL("DROP TABLE $t")
+                db.execSQL("ALTER TABLE ${t}_p RENAME TO $t")
+            }
         }
     }
 

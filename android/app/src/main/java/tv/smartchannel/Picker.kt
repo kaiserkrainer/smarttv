@@ -35,6 +35,14 @@ object Picker {
     private val CHRISTMAS = rx("christmas|xmas|\\bsanta\\b(?! (barbara|maria|monica|clara|ana|fe|cruz|rosa|anita))|holiday movie|kalėd|grinch|\\belf\\b|home alone|nutcracker|\\bnoel\\b|mistletoe|snowman|jingle|scrooge|polar express|kalėdinis")
     private val LIVE = rx("\\blive\\b|\\btiesiogiai\\b|\\btiesioginė\\b")
     private val EVENT_DONE = rx("^\\s*(end|ended|next)\\b|\\|\\s*(end|ended|next)\\s*\\|")
+    // a kids profile (Profiles.kt): children's programmes only
+    private val KIDS_GENRE = rx("child|kids|\\bfamily\\b|pre-?school|cartoon|vaik")
+    private val NOT_FOR_KIDS = rx("18\\+|\\bxxx\\b|\\badults? only\\b|\\bfor adults\\b|\\berotic|\\bplayboy\\b|\\bporn|\\buncensored\\b|\\bafter dark\\b")
+    private val GROWN_UP_GENRES = setOf("horror", "thriller", "crime", "news/current affairs", "sport", "talk show", "shopping", "religion", "soap")
+    // grown-up cartoons, which kids' channels can carry late at night
+    private val ADULT_CARTOON = rx("^(family guy|american dad|south park|rick and morty|robot chicken|archer|bojack|beavis|aqua teen|" +
+        "squidbillies|metalocalypse|the venture bros|venture bros|harley quinn|big mouth|f is for family|solar opposites|the boondocks|" +
+        "smiling friends|the cleveland show|mr pickles|momma named me sheriff|hazbin hotel|helluva boss|krapopolis|digman|praise petey)\\b")
     private val MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
     private fun Pattern.hit(s: String) = matcher(s).find()
@@ -99,13 +107,38 @@ object Picker {
 
     private class Res(var score: Double, val why: MutableList<String>, val tk: String, val region: String, val team: String, val otk: String = "")
 
+    /**
+     * Whether a programme suits a kids profile: a kids' title or favourite of that profile, a programme described as for
+     * children or families, or anything on a children's channel that isn't known to be something else. Never news,
+     * sport, horror, thrillers, crime, grown-up cartoons or adult channels, whatever the channel.
+     */
+    private fun forKids(title: String, tk: String, otk: String, genre: String, name: String, category: String,
+                        bucket: String, genres: Set<String>?, kids: List<String>, favs: List<String>, prio: Set<String>): Boolean {
+        if (bucket == "foreign_sport" || bucket == "event") return false
+        if (NOT_FOR_KIDS.hit("$name $category $title") || ADULT_CARTOON.hit(tk) || (otk.isNotEmpty() && ADULT_CARTOON.hit(otk))) return false
+        if (NEWS_TITLE.hit(title) || NEWS_CHANNEL.hit(name)) return false
+        val g = genres ?: emptySet()
+        if (g.any { it in GROWN_UP_GENRES }) return false
+        val named = (kids + favs + prio).any { contains(tk, it) || (otk.isNotEmpty() && contains(otk, it)) }
+        if (named) return true
+        val kidsByInfo = "kids" in g || "family" in g
+        if (kidsByInfo || KIDS_GENRE.hit(genre)) return true
+        // a children's channel: fine unless what's on is known to be something else (late-night grown-up blocks)
+        return KIDS_CHANNEL.hit("$name $category") && (g.isEmpty() || "animation" in g)
+    }
+
+    /**
+     * Everything worth playing at [at] (default now), best first. With [boundary], [at] is when the programme on now ends,
+     * and "just starting" means starting as it ends (within 2 minutes before, 5 after), so the pick lines up with it.
+     */
     fun candidates(db: Db, excludeTitles: Set<String> = emptySet(), excludeKeys: Set<String> = emptySet(),
-                   rng: Random = Random.Default, at: Long? = null): List<Candidate> {
+                   rng: Random = Random.Default, at: Long? = null, boundary: Boolean = false): List<Candidate> {
         val prof = Files.profile()
         val realNow = T.now()
         val now = at ?: realNow
         val future = at != null && at > realNow + 300
-        val kidsOk = kidsTime(prof, now)
+        val kidsOnly = Profiles.isKids()               // a kids profile: children's programmes only, at any hour
+        val kidsOk = kidsOnly || kidsTime(prof, now)
         val xmas = inSeason(prof, "christmas", now)
         val minLeft = prof.optInt("min_minutes_left", 10) * 60L
         val minYear = prof.optInt("min_year", 0)
@@ -124,19 +157,20 @@ object Picker {
         val regionW = prof.optJSONObject("region_weight")?.let { o -> o.keys().asSequence().associate { it.uppercase() to o.getDouble(it) } } ?: emptyMap()
 
         val r = db.readableDatabase
-        val bans = db.keys("SELECT title_key FROM bans")
+        val pf = Profiles.activeId()
+        val bans = db.keys("SELECT title_key FROM bans WHERE profile=?", pf)
         val learned = Learner.model(db)                   // habits learned from watching (by kind of show and time of week)
         // channels the player has heard carrying an English soundtrack (foreign sports feeds often have one)
         val englishAudio = HashSet<Long>()
         r.rawQuery("SELECT stream_id FROM channel_audio WHERE ',' || langs || ',' LIKE '%,en,%' OR ',' || langs || ',' LIKE '%,eng,%'", null).use {
             while (it.moveToNext()) englishAudio += it.getLong(0)
         }
-        val liked = db.keys("SELECT title_key FROM likes")
+        val liked = db.keys("SELECT title_key FROM likes WHERE profile=?", pf)
         val rejected = mutableMapOf<String, Int>()
-        r.rawQuery("SELECT title_key, COUNT(*) FROM history WHERE outcome='next' AND started>? GROUP BY title_key", arrayOf((now - 7 * 86400).toString())).use {
+        r.rawQuery("SELECT title_key, COUNT(*) FROM history WHERE profile=? AND outcome='next' AND started>? GROUP BY title_key", arrayOf(pf, (now - 7 * 86400).toString())).use {
             while (it.moveToNext()) rejected[it.getString(0)] = it.getInt(1)
         }
-        val watched = db.keys("SELECT title_key FROM history WHERE outcome IN ('watched','like','stopped') AND ended - started >= 1200")
+        val watched = db.keys("SELECT title_key FROM history WHERE profile=? AND outcome IN ('watched','like','stopped') AND ended - started >= 1200", pf)
         data class Prio(val tk: String, val kind: String, val why: String)
         val priorities = mutableListOf<Prio>()
         r.rawQuery("SELECT title_key, kind, why FROM priorities WHERE week_of >= ?", arrayOf((now - 8 * 86400).toString())).use {
@@ -164,6 +198,7 @@ object Picker {
             // only a sport named in the title gets past the news filter: sports-news descriptions mention every sport going
             val teamInTitle = team.isNotEmpty() && teamHit("$title $orig".lowercase(), teamPats).isNotEmpty()
             if (avoidNews && !teamInTitle && (NEWS_TITLE.hit(title) || NEWS_CHANNEL.hit(name) || ti?.kind == "news" || "news/current affairs" in tiGenres)) return null
+            if (kidsOnly && !forKids(title, tk, otk, genre, name, category, bucket, ti?.genres, kids, favs, prio.keys)) return null
             val isMovie = ti?.kind == "movie" || (ti == null && MOVIE_CHANNEL.hit("$name $category"))
             val year = ti?.year ?: 0
             if (minYear > 0 && !isMovie && year > 0 && year < minYear) return null
@@ -209,7 +244,7 @@ object Picker {
             if (start != null && stop != null && stop > start) {
                 val minsIn = (now - start) / 60.0
                 val frac = ((now - start).toDouble() / (stop - start)).coerceIn(0.0, 1.0)
-                if (minsIn in -5.0..10.0) { score += 2; why += "just starting" }
+                if (minsIn in -5.0..(if (boundary) 2.0 else 10.0)) { score += 2; why += "just starting" }
                 else if (isMovie && frac > 0.2) score -= 5
                 else if (frac > 0.5 && team.isEmpty()) score -= 2
             }
@@ -251,7 +286,7 @@ object Picker {
         }
 
         // 2. match/PPV/event slots naming one of your sports or teams
-        if (teams.isNotEmpty() && !future) {
+        if (teams.isNotEmpty() && !future && !kidsOnly) {
             val aliases = teams.flatMap { (t, a) -> listOf(t) + a }.map { it.lowercase() }
             val where = aliases.joinToString(" OR ") { "lower(name) LIKE ? OR lower(category) LIKE ?" }
             val args = aliases.flatMap { listOf("%$it%", "%$it%") }.toTypedArray()
@@ -270,7 +305,7 @@ object Picker {
         // 3. 24/7 / no-guide channels whose name matches a priority, a favourite, or Christmas in season
         //    (filtered in SQL on a precomputed name key, so this doesn't touch thousands of rows in Kotlin)
         if (!future) {
-            val wanted = (prio.keys + favs).filter { it.isNotEmpty() }
+            val wanted = (prio.keys + favs + (if (kidsOnly) kids else emptyList())).filter { it.isNotEmpty() }
             val clauses = mutableListOf<String>(); val args = mutableListOf<String>()
             for (w in wanted) { clauses += "name_key = ? OR name_key LIKE ?"; args += w; args += "$w %" }
             if (xmas) clauses += "lower(name) LIKE '%christmas%' OR lower(name) LIKE '%xmas%' OR lower(name) LIKE '%santa%' OR lower(name) LIKE '%grinch%'"
